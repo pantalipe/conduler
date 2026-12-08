@@ -294,6 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                     tags         = data.get("tags", []),
                     channel      = channel,
                     cta          = data.get("cta", ""),
+                    youtube_privacy = data.get("youtube_privacy", "public"),
                 )
                 _json_response(self, 201, {"id": job_id})
             except (KeyError, ValueError) as e:

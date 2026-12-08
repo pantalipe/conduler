@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import config
 from config import PLATFORMS
 from cta import VALID_CTAS
+from publishers.youtube import VALID_PRIVACIES
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class Scheduler:
     # CRUD de jobs
     # ------------------------------------------------------------------
 
-    def add_job(self, video_path, platforms, scheduled_at, title="", description="", tags=None, channel="", cta=""):
+    def add_job(self, video_path, platforms, scheduled_at, title="", description="", tags=None, channel="", cta="", youtube_privacy="public"):
         """
         Cria um novo job e retorna seu ID.
         scheduled_at: string ISO 8601 UTC  ex: "2025-08-01T18:00:00+00:00"
@@ -81,38 +82,45 @@ class Scheduler:
         if cta and cta not in VALID_CTAS:
             raise ValueError(f"cta inválido: '{cta}'. Deve ser um de: {sorted(VALID_CTAS)}")
 
+        if not isinstance(youtube_privacy, str) or youtube_privacy not in VALID_PRIVACIES:
+            raise ValueError("Invalid youtube_privacy: expected public or private")
+        if youtube_privacy == "private" and platforms != ["youtube"]:
+            raise ValueError("Private uploads require YouTube as the only platform")
+
         # Dedup: evita criar um job duplicado para o mesmo vídeo + mesmo
         # conjunto de plataformas (protege contra re-scans do watcher,
         # reenvios do bridge do rotman, ou chamadas repetidas da API).
         with self._lock:
             for existing in self._jobs.values():
-                if (
-                    existing["video_path"] == video_path
-                    and existing["platforms"] == platforms
-                    and existing["status"] in (STATUS_PENDING, STATUS_RUNNING, STATUS_DONE)
+                if existing["video_path"] != video_path or existing["status"] not in (
+                    STATUS_PENDING, STATUS_RUNNING, STATUS_DONE,
                 ):
+                    continue
+                if "youtube" in existing["platforms"] and "youtube" in platforms:
+                    if existing.get("youtube_privacy", "public") != youtube_privacy:
+                        raise ValueError("A job for this video already exists with different YouTube visibility")
+                if existing["platforms"] == platforms:
                     logger.info(
                         "Job duplicado ignorado para '%s' [%s] — já existe %s (status=%s)",
                         video_path, platforms, existing["id"][:8], existing["status"],
                     )
                     return existing["id"]
 
-        job = {
-            "id":           str(uuid.uuid4()),
-            "channel":      channel,
-            "cta":          cta,
-            "video_path":   video_path,
-            "title":        title,
-            "description":  description,
-            "tags":         tags or [],
-            "platforms":    platforms,
-            "scheduled_at": scheduled_at,
-            "status":       STATUS_PENDING,
-            "created_at":   _now_iso(),
-            "results":      {},   # plataforma -> {ok, url, error}
-        }
-
-        with self._lock:
+            job = {
+                "id":           str(uuid.uuid4()),
+                "channel":      channel,
+                "cta":          cta,
+                "video_path":   video_path,
+                "title":        title,
+                "description":  description,
+                "tags":         tags or [],
+                "platforms":    platforms,
+                "youtube_privacy": youtube_privacy,
+                "scheduled_at": scheduled_at,
+                "status":       STATUS_PENDING,
+                "created_at":   _now_iso(),
+                "results":      {},   # plataforma -> {ok, url, error}
+            }
             self._jobs[job["id"]] = job
             self._save()
 

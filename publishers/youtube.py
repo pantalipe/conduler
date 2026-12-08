@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 UPLOAD_URL   = "https://www.googleapis.com/upload/youtube/v3/videos"
 TOKEN_URL    = "https://oauth2.googleapis.com/token"
+VALID_PRIVACIES = {"private", "public"}
 MAX_CHUNK    = 256 * 1024 * 1024  # 256 MB
 
 
@@ -48,6 +49,12 @@ def publish(job: dict) -> dict:
     Faz upload do vídeo do job para o YouTube.
     Retorna {"ok": bool, "url": str, "error": str}
     """
+    privacy = job.get("youtube_privacy", "public")
+    if not isinstance(privacy, str) or privacy not in VALID_PRIVACIES:
+        return {"ok": False, "url": "", "error": "Invalid youtube_privacy"}
+    if privacy == "private" and job.get("platforms") != ["youtube"]:
+        return {"ok": False, "url": "", "error": "Private uploads require YouTube as the only platform"}
+
     token_data = get_token("youtube")
     if not token_data:
         return {"ok": False, "url": "", "error": "Token YouTube não encontrado. Execute /auth/youtube primeiro."}
@@ -72,7 +79,7 @@ def publish(job: dict) -> dict:
             "categoryId":  "22",  # People & Blogs — comum para Shorts de criadores
         },
         "status": {
-            "privacyStatus":           "public",
+            "privacyStatus":           privacy,
             "selfDeclaredMadeForKids": False,
         },
     }).encode()

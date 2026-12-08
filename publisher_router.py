@@ -41,7 +41,16 @@ def publish_job(job: dict) -> dict:
     Retorna {platform: {"ok": bool, "url": str, "error": str}}
     """
     results = {}
-    for platform in job.get("platforms", []):
+    platforms = job.get("platforms", [])
+    privacy = job.get("youtube_privacy", "public")
+    if not isinstance(privacy, str) or privacy not in youtube.VALID_PRIVACIES:
+        return {p: {"ok": False, "url": "", "error": "Invalid youtube_privacy"} for p in platforms}
+    if privacy == "private" and platforms != ["youtube"]:
+        return {
+            p: {"ok": False, "url": "", "error": "Private uploads require YouTube as the only platform"}
+            for p in platforms
+        }
+    for platform in platforms:
         fn = _PUBLISHERS.get(platform)
         if not fn:
             results[platform] = {"ok": False, "url": "", "error": f"Publisher '{platform}' não implementado."}

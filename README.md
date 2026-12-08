@@ -74,6 +74,12 @@ conduler/
 **Instagram** requires the video to be available at a public URL at publish time (the `video_url` field on the job). For local testing, use ngrok or a temporary hosting service.
 
 **YouTube** uploads directly from the local file — no public URL needed.
+For a private upload, select **YouTube** as the only platform and choose
+**Private** under **YouTube visibility**, or send `"youtube_privacy": "private"`
+in `POST /api/jobs`. Existing jobs and the watcher continue to default to public.
+Do not start the normal watcher to rehearse a single private upload: it may
+schedule other files independently. Use an isolated queue and confirm the account
+and the resulting visibility in YouTube Studio before treating a pilot as validated.
 
 **TikTok** requires app approval through the developer portal. The flow is fully implemented but only works with an approved app.
 

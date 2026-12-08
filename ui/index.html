@@ -177,6 +177,13 @@
             <div class="plat-btn" data-plat="tiktok"    onclick="togglePlat(this)">&#9835; TikTok</div>
           </div>
         </div>
+        <div class="form-group" id="sched-youtube-privacy-group" hidden>
+          <label for="sched-youtube-privacy">YouTube visibility</label>
+          <select id="sched-youtube-privacy">
+            <option value="public">Public</option>
+            <option value="private">Private (YouTube only)</option>
+          </select>
+        </div>
         <button class="btn btn-primary" onclick="createJob()">Schedule post</button>
       </div>
     </div>
@@ -318,6 +325,7 @@ function togglePlat(el) {
     const cls = p === 'instagram' ? 'selected-ig' : p === 'youtube' ? 'selected-yt' : 'selected-tt';
     el.className = 'plat-btn ' + cls;
   }
+  document.getElementById('sched-youtube-privacy-group').hidden = !_selectedPlats.has('youtube');
 }
 
 async function createJob() {
@@ -328,10 +336,12 @@ async function createJob() {
   const tagsRaw   = document.getElementById('sched-tags').value;
   const dtLocal   = document.getElementById('sched-datetime').value;
   const platforms = [..._selectedPlats];
+  const privacy = platforms.includes('youtube') ? document.getElementById('sched-youtube-privacy').value : 'public';
 
   if (!videoPath)        return toast('Select a video file.', 'var(--red)');
   if (!dtLocal)          return toast('Set a publish time.', 'var(--red)');
   if (!platforms.length) return toast('Select at least one platform.', 'var(--red)');
+  if (privacy === 'private' && platforms.length !== 1) return toast('Private uploads require YouTube only.', 'var(--red)');
 
   const scheduledAt = new Date(dtLocal).toISOString();
   const tags = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
@@ -340,7 +350,7 @@ async function createJob() {
     const r = await fetch(API + '/api/jobs', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ video_path: videoPath, title, channel, description: desc, tags, platforms, scheduled_at: scheduledAt }),
+      body: JSON.stringify({ video_path: videoPath, title, channel, description: desc, tags, platforms, scheduled_at: scheduledAt, youtube_privacy: privacy }),
     });
     const d = await r.json();
     if (r.ok) {
@@ -366,7 +376,7 @@ async function loadJobs(status) {
     }
     el.innerHTML = d.jobs.map(j => {
       const name   = j.title || j.video_path.split(/[\\\/]/).pop();
-      const plats  = j.platforms.map(platDot).join(' ');
+      const plats  = j.platforms.map(platDot).join(' ') + (j.youtube_privacy === 'private' ? ' YouTube private' : '');
       const cancel = j.status === 'pending'
         ? '<button class="btn btn-danger" onclick="cancelJob(\'' + j.id + '\')">Cancel</button>'
         : '';
