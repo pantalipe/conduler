@@ -24,6 +24,8 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv"}
 BASE_DIR = os.path.dirname(__file__)
 JOBS_FILE   = os.path.join(BASE_DIR, "jobs.json")
 TOKENS_FILE = os.path.join(BASE_DIR, "auth", "tokens.json")
+# Separate from the legacy platform store; no automatic token migration.
+YOUTUBE_TOKENS_DIR = os.path.join(BASE_DIR, "auth", "youtube")
 
 # --- OAuth redirect (usado no fluxo de autorização local) ---
 OAUTH_REDIRECT_PORT = 7072
@@ -55,6 +57,11 @@ INSTAGRAM_APP_SECRET = os.environ.get("INSTAGRAM_APP_SECRET", "")
 # YouTube / Google
 YOUTUBE_CLIENT_ID     = os.environ.get("YOUTUBE_CLIENT_ID", "")
 YOUTUBE_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET", "")
+YOUTUBE_CHANNEL_IDS = {
+    "pandapoints": os.environ.get("YOUTUBE_PANDAPOINTS_CHANNEL_ID", ""),
+    # Stable ID supplied by the operator after the Bitcoin Facil pilot.
+    "bitcoinfacil": os.environ.get("YOUTUBE_BITCOINFACIL_CHANNEL_ID", "UCL6vWlG0XfQeAoUEznBRbbw"),
+}
 
 # TikTok
 TIKTOK_CLIENT_KEY    = os.environ.get("TIKTOK_CLIENT_KEY", "")

@@ -11,6 +11,8 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import logging
+import secrets
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
@@ -61,6 +63,7 @@ def clear_token(platform: str):
 # ------------------------------------------------------------------
 
 _callback_result = {}
+_youtube_oauth_lock = threading.Lock()
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
@@ -70,6 +73,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
 
         _callback_result["code"]  = params.get("code", [None])[0]
         _callback_result["error"] = params.get("error", [None])[0]
+        _callback_result["state"] = params.get("state", [None])[0]
 
         body = b"<h2>Autorizado! Pode fechar esta aba.</h2>"
         self.send_response(200)
@@ -84,6 +88,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
 
 def _wait_for_callback(timeout=120):
     """Sobe um servidor HTTP temporario e aguarda o redirect OAuth."""
+    _callback_result.clear()
     server = HTTPServer(("127.0.0.1", OAUTH_REDIRECT_PORT), _CallbackHandler)
     server.timeout = timeout
 
@@ -149,38 +154,65 @@ def authorize_instagram(app_id: str, app_secret: str):
     return token_data
 
 
-def authorize_youtube(client_id: str, client_secret: str):
+def authorize_youtube(client_id: str, client_secret: str, channel: str):
     """
     Inicia o fluxo OAuth do YouTube Data API v3.
-    Escopo: https://www.googleapis.com/auth/youtube.upload
+    Salva somente após verificar o ID do canal escolhido; nunca migra legado.
     """
+    from auth import youtube_auth
+
+    youtube_auth.expected_channel_id(channel)
+    if not client_id or not client_secret:
+        raise youtube_auth.YouTubeAuthError("Credenciais OAuth YouTube não configuradas.")
+    if not _youtube_oauth_lock.acquire(blocking=False):
+        raise youtube_auth.YouTubeAuthError("Já existe uma autorização YouTube em andamento.")
+    try:
+        return _authorize_youtube(client_id, client_secret, channel)
+    except youtube_auth.YouTubeAuthError:
+        raise
+    except Exception:
+        raise youtube_auth.YouTubeAuthError("YouTube OAuth falhou; autorização não salva.") from None
+    finally:
+        _youtube_oauth_lock.release()
+
+
+def _authorize_youtube(client_id, client_secret, channel):
+    from auth import youtube_auth
+    state = secrets.token_urlsafe(32)
     params = urllib.parse.urlencode({
         "client_id":     client_id,
         "redirect_uri":  OAUTH_REDIRECT_URI,
         "response_type": "code",
-        "scope":         "https://www.googleapis.com/auth/youtube.upload",
+        "scope":         " ".join(youtube_auth.SCOPES),
+        "state":         state,
         "access_type":   "offline",
         "prompt":        "consent",
     })
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
     webbrowser.open(auth_url)
-    logger.info("Aguardando autorizacao YouTube no browser...")
+    logger.info("Aguardando autorizacao YouTube para %s no browser...", channel)
 
     code, error = _wait_for_callback()
-    if error or not code:
-        raise RuntimeError(f"YouTube OAuth falhou: {error}")
+    if error or not code or _callback_result.get("state") != state:
+        raise youtube_auth.YouTubeAuthError("YouTube OAuth falhou ou callback inválido; autorização não salva.")
 
-    token_data = _post_json(
-        "https://oauth2.googleapis.com/token",
-        {
-            "client_id":     client_id,
-            "client_secret": client_secret,
-            "redirect_uri":  OAUTH_REDIRECT_URI,
-            "grant_type":    "authorization_code",
-            "code":          code,
-        }
-    )
-    set_token("youtube", token_data)
+    try:
+        token_data = _post_json(
+            "https://oauth2.googleapis.com/token",
+            {
+                "client_id":     client_id,
+                "client_secret": client_secret,
+                "redirect_uri":  OAUTH_REDIRECT_URI,
+                "grant_type":    "authorization_code",
+                "code":          code,
+            }
+        )
+        youtube_auth.verify_identity(channel, token_data)
+        youtube_auth.set_token(channel, token_data)
+    except youtube_auth.YouTubeAuthError:
+        raise
+    except Exception:
+        raise youtube_auth.YouTubeAuthError("YouTube OAuth falhou; autorização não salva.") from None
     return token_data
 
 

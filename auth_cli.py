@@ -3,17 +3,17 @@ auth_cli.py
 Script standalone para disparar o fluxo OAuth de cada plataforma.
 
 Uso:
-    python auth_cli.py youtube
+    python auth_cli.py youtube pandapoints
+    python auth_cli.py youtube bitcoinfacil
     python auth_cli.py instagram
     python auth_cli.py tiktok
     python auth_cli.py status        # mostra quais tokens estão salvos
-    python auth_cli.py clear youtube # apaga token salvo de uma plataforma
+    python auth_cli.py clear youtube bitcoinfacil # só este canal, nunca o legado
 
 Pré-requisito: .env preenchido com as credenciais da plataforma desejada.
 """
 
 import sys
-import json
 import os
 
 
@@ -49,6 +49,7 @@ from auth.oauth_flow import (
     load_tokens,
     clear_token,
 )
+from auth import youtube_auth
 
 import logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(message)s")
@@ -66,8 +67,7 @@ def _require(value: str, var_name: str):
 def _print_token_summary(platform: str, token_data: dict):
     """Imprime um resumo legível do token recebido."""
     print(f"\n✅  Token salvo para '{platform}'")
-    safe = {k: v for k, v in token_data.items() if "secret" not in k.lower()}
-    print(json.dumps(safe, indent=2, ensure_ascii=False))
+    # No credentials, authorization codes or arbitrary response fields in output.
 
     if "refresh_token" in token_data:
         print("\n💾  refresh_token presente — conduler renovará o access_token automaticamente.")
@@ -77,11 +77,17 @@ def _print_token_summary(platform: str, token_data: dict):
 
 def _show_status():
     tokens = load_tokens()
+    print("YouTube (estado salvo; identidade verificada novamente antes de cada upload):")
+    for channel, entry in youtube_auth.status().items():
+        print(f"  {channel}: {entry['state']}  ID={entry['expected_channel_id'] or 'pendente'}")
     if not tokens:
         print("Nenhum token salvo em", TOKENS_FILE)
         return
     print(f"Tokens em {TOKENS_FILE}:\n")
     for platform, data in tokens.items():
+        if platform == "youtube":
+            print("  youtube legado: preservado e ignorado; reconecte cada canal separadamente.")
+            continue
         keys = list(data.keys())
         has_refresh = "refresh_token" in data
         expires_in  = data.get("expires_in", "?")
@@ -107,17 +113,38 @@ def main():
             log.error("Uso: python auth_cli.py clear <plataforma>")
             sys.exit(1)
         platform = args[1].lower()
+        if platform == "youtube":
+            if len(args) != 3:
+                log.error("Uso: python auth_cli.py clear youtube <pandapoints|bitcoinfacil>; legado preservado.")
+                sys.exit(1)
+            try:
+                youtube_auth.clear_token(args[2])
+            except youtube_auth.YouTubeAuthError as error:
+                log.error("%s", error)
+                sys.exit(1)
+            print(f"Autorização YouTube de '{args[2]}' removida.")
+            return
+        if platform not in ("instagram", "tiktok"):
+            log.error("Plataforma desconhecida; para YouTube use clear youtube <canal>.")
+            sys.exit(1)
         clear_token(platform)
         print(f"Token de '{platform}' removido.")
         return
 
     if cmd == "youtube":
+        if len(args) != 2:
+            log.error("Uso: python auth_cli.py youtube <pandapoints|bitcoinfacil>")
+            sys.exit(1)
         _require(YOUTUBE_CLIENT_ID,     "YOUTUBE_CLIENT_ID")
         _require(YOUTUBE_CLIENT_SECRET, "YOUTUBE_CLIENT_SECRET")
         print("Abrindo browser para autorização do YouTube...")
         print("Após aprovar, a aba pode ser fechada.\n")
-        token = authorize_youtube(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET)
-        _print_token_summary("youtube", token)
+        try:
+            token = authorize_youtube(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, args[1])
+        except youtube_auth.YouTubeAuthError as error:
+            log.error("%s", error)
+            sys.exit(1)
+        _print_token_summary(f"youtube/{args[1]}", token)
         return
 
     if cmd == "instagram":

@@ -87,7 +87,7 @@
   .badge-failed    { background: #1a0808; color: var(--red);    border: 1px solid #3a1010; }
   .badge-cancelled { background: var(--bg3); color: var(--muted); border: 1px solid var(--border); }
 
-  .auth-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .auth-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
   .auth-card { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; text-align: center; }
   .auth-card .plat-name { font-size: 15px; font-weight: 600; margin: 10px 0 4px; }
   .auth-card .plat-status { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
@@ -231,9 +231,15 @@
         </div>
         <div class="auth-card">
           <div class="auth-icon">&#9654;</div>
-          <div class="plat-name" style="color:var(--yt)">YouTube</div>
-          <div class="plat-status" id="status-youtube">Checking...</div>
-          <button class="btn-connect" id="btn-youtube" onclick="connectPlatform('youtube')">Connect</button>
+          <div class="plat-name" style="color:var(--yt)">YouTube · PandaPoints</div>
+          <div class="plat-status" id="status-youtube-pandapoints">Checking...</div>
+          <button class="btn-connect" id="btn-youtube-pandapoints" onclick="connectPlatform('youtube', 'pandapoints')">Connect</button>
+        </div>
+        <div class="auth-card">
+          <div class="auth-icon">&#9654;</div>
+          <div class="plat-name" style="color:var(--yt)">YouTube · BitcoinFacil</div>
+          <div class="plat-status" id="status-youtube-bitcoinfacil">Checking...</div>
+          <button class="btn-connect" id="btn-youtube-bitcoinfacil" onclick="connectPlatform('youtube', 'bitcoinfacil')">Connect</button>
         </div>
         <div class="auth-card">
           <div class="auth-icon">&#9835;</div>
@@ -250,6 +256,7 @@
           <code style="background:var(--bg3);padding:6px 10px;border-radius:6px;display:block;font-size:12px;line-height:2">
             INSTAGRAM_APP_ID &nbsp;&nbsp;&nbsp;&nbsp; INSTAGRAM_APP_SECRET<br>
             YOUTUBE_CLIENT_ID &nbsp;&nbsp;&nbsp; YOUTUBE_CLIENT_SECRET<br>
+            YOUTUBE_PANDAPOINTS_CHANNEL_ID &nbsp; YOUTUBE_BITCOINFACIL_CHANNEL_ID<br>
             TIKTOK_CLIENT_KEY &nbsp;&nbsp;&nbsp; TIKTOK_CLIENT_SECRET
           </code>
         </p>
@@ -433,24 +440,39 @@ async function loadAuthStatus() {
   try {
     const r = await fetch(API + '/api/auth/status');
     const d = await r.json();
-    ['instagram', 'youtube', 'tiktok'].forEach(p => {
+    ['instagram', 'tiktok'].forEach(p => {
       const connected = d[p];
       document.getElementById('status-' + p).textContent = connected ? '● Connected' : '○ Not connected';
       document.getElementById('status-' + p).className   = 'plat-status' + (connected ? ' connected' : '');
       document.getElementById('btn-' + p).textContent    = connected ? 'Reconnect' : 'Connect';
       document.getElementById('btn-' + p).className      = 'btn-connect' + (connected ? ' connected' : '');
     });
+    ['pandapoints', 'bitcoinfacil'].forEach(channel => {
+      const entry = d.youtube[channel];
+      const key = 'youtube-' + channel;
+      const status = document.getElementById('status-' + key);
+      const button = document.getElementById('btn-' + key);
+      status.textContent = !entry.configured ? 'Expected channel ID required'
+        : entry.authorized ? 'Authorization saved · checked before every upload'
+        : entry.state === 'invalid_authorization' ? 'Invalid authorization · reconnect' : 'Not connected';
+      if (entry.expected_channel_id) status.textContent += ' · ' + entry.expected_channel_id;
+      button.disabled = !entry.configured;
+      button.textContent = entry.authorized ? 'Reconnect' : 'Connect';
+    });
   } catch(e) {
-    ['instagram', 'youtube', 'tiktok'].forEach(p => {
+    ['instagram', 'tiktok', 'youtube-pandapoints', 'youtube-bitcoinfacil'].forEach(p => {
       document.getElementById('status-' + p).textContent = 'Server offline';
     });
   }
 }
 
-async function connectPlatform(platform) {
+async function connectPlatform(platform, channel) {
   try {
-    await fetch(API + '/api/auth/' + platform, { method: 'POST' });
-    toast('Starting OAuth for ' + platform + '. Check your browser.', 'var(--accent)');
+    const target = platform === 'youtube' ? platform + '/' + channel : platform;
+    const response = await fetch(API + '/api/auth/' + target, { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok) return toast(data.error || 'Could not start OAuth.', 'var(--red)');
+    toast('Starting OAuth for ' + target + '. Check your browser.', 'var(--accent)');
     setTimeout(loadAuthStatus, 8000);
   } catch(e) {
     toast('Server offline.', 'var(--red)');

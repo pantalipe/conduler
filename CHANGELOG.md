@@ -6,6 +6,16 @@ All notable changes to conduler are documented here.
 
 ## [Unreleased]
 
+### Added
+- Isolated YouTube authorizations for PandaPoints and BitcoinFacil, with explicit
+  channel selection in the UI/API/CLI, separate token files, and no legacy fallback.
+- Mandatory live stable channel-ID verification after refresh and before starting
+  each upload; fail closed on missing/ambiguous/mismatched identity or token errors.
+- YouTube OAuth now requests upload plus read-only scope; migration requires two
+  independent authorizations and leaves the legacy token untouched. PandaPoints
+  channel ID stays pending until supplied by its owner. Private YouTube-only uploads
+  retain their explicit visibility.
+
 ### Fixed
 - **Duplicação de posts em restart**: `watcher.py` mantinha os arquivos já
   vistos apenas em memória (`seen`), então reiniciar o conduler fazia o

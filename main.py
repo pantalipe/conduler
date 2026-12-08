@@ -263,8 +263,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/status":
             from auth.oauth_flow import load_tokens
+            from auth.youtube_auth import status as youtube_status
             tokens = load_tokens()
-            status = {p: bool(tokens.get(p)) for p in config.PLATFORMS}
+            status = {p: bool(tokens.get(p)) for p in config.PLATFORMS if p != "youtube"}
+            status["youtube"] = youtube_status()
             _json_response(self, 200, status)
             return
 
@@ -304,6 +306,21 @@ class Handler(BaseHTTPRequestHandler):
         # Iniciar OAuth
         if path.startswith("/api/auth/"):
             platform = path.split("/api/auth/")[1]
+            channel = None
+            if platform == "youtube" or platform.startswith("youtube/"):
+                from auth.youtube_auth import expected_channel_id, YouTubeAuthError
+                channel = platform.partition("/")[2]
+                try:
+                    expected_channel_id(channel)
+                    if not config.YOUTUBE_CLIENT_ID or not config.YOUTUBE_CLIENT_SECRET:
+                        raise YouTubeAuthError("Credenciais OAuth YouTube não configuradas.")
+                except YouTubeAuthError as error:
+                    _json_response(self, 400, {"error": str(error)})
+                    return
+                platform = "youtube"
+            elif platform not in ("instagram", "tiktok"):
+                _json_response(self, 404, {"error": "Plataforma desconhecida."})
+                return
             _json_response(self, 202, {"message": f"Iniciando OAuth para {platform}. Verifique o browser."})
 
             def _run_oauth():
@@ -317,13 +334,17 @@ class Handler(BaseHTTPRequestHandler):
                     if platform == "instagram":
                         oauth_flow.authorize_instagram(INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET)
                     elif platform == "youtube":
-                        oauth_flow.authorize_youtube(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET)
+                        oauth_flow.authorize_youtube(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, channel)
                     elif platform == "tiktok":
                         oauth_flow.authorize_tiktok(TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET)
                     else:
                         logger.warning("Plataforma desconhecida: %s", platform)
                 except Exception as e:
-                    logger.error("Erro OAuth %s: %s", platform, e)
+                    if platform == "youtube":
+                        # OAuth/HTTP errors may contain credentials in their text.
+                        logger.error("Falha OAuth YouTube para %s; verifique configuração e reconecte o canal.", channel)
+                    else:
+                        logger.error("Erro OAuth %s: %s", platform, e)
 
             threading.Thread(target=_run_oauth, daemon=True).start()
             return

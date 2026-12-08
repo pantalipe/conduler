@@ -10,38 +10,13 @@ import urllib.parse
 import urllib.request
 import logging
 
-from auth.oauth_flow import get_token, set_token
+from auth.youtube_auth import credentials_for_upload, YouTubeAuthError
 
 logger = logging.getLogger(__name__)
 
 UPLOAD_URL   = "https://www.googleapis.com/upload/youtube/v3/videos"
-TOKEN_URL    = "https://oauth2.googleapis.com/token"
 VALID_PRIVACIES = {"private", "public"}
 MAX_CHUNK    = 256 * 1024 * 1024  # 256 MB
-
-
-def _refresh_if_needed(token_data: dict) -> dict:
-    """Tenta renovar o access_token usando o refresh_token."""
-    from config import YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET
-
-    if not token_data.get("refresh_token"):
-        return token_data
-
-    body = urllib.parse.urlencode({
-        "client_id":     YOUTUBE_CLIENT_ID,
-        "client_secret": YOUTUBE_CLIENT_SECRET,
-        "refresh_token": token_data["refresh_token"],
-        "grant_type":    "refresh_token",
-    }).encode()
-
-    req = urllib.request.Request(TOKEN_URL, data=body, method="POST")
-    req.add_header("Content-Type", "application/x-www-form-urlencoded")
-    with urllib.request.urlopen(req, timeout=30) as r:
-        new_data = json.loads(r.read().decode())
-
-    token_data.update(new_data)
-    set_token("youtube", token_data)
-    return token_data
 
 
 def publish(job: dict) -> dict:
@@ -55,11 +30,11 @@ def publish(job: dict) -> dict:
     if privacy == "private" and job.get("platforms") != ["youtube"]:
         return {"ok": False, "url": "", "error": "Private uploads require YouTube as the only platform"}
 
-    token_data = get_token("youtube")
-    if not token_data:
-        return {"ok": False, "url": "", "error": "Token YouTube não encontrado. Execute /auth/youtube primeiro."}
-
-    token_data    = _refresh_if_needed(token_data)
+    try:
+        token_data = credentials_for_upload(job.get("channel"))
+    except YouTubeAuthError as error:
+        logger.warning("YouTube bloqueado: %s", error)
+        return {"ok": False, "url": "", "error": str(error)}
     access_token  = token_data.get("access_token", "")
     video_path    = job["video_path"]
     title         = job.get("title", os.path.basename(video_path))
@@ -125,6 +100,6 @@ def publish(job: dict) -> dict:
         logger.info("YouTube publicado: %s", url)
         return {"ok": True, "url": url, "error": ""}
 
-    except Exception as e:
-        logger.error("Erro YouTube: %s", e)
-        return {"ok": False, "url": "", "error": str(e)}
+    except Exception:
+        logger.error("Falha no upload YouTube.")
+        return {"ok": False, "url": "", "error": "Falha no upload YouTube."}

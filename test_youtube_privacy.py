@@ -26,7 +26,7 @@ class YouTubePrivacyTests(TestCase):
             "title": "Offline pilot",
             "channel": "pandapoints",
         }
-        self.enterContext(patch.object(youtube, "get_token", return_value={"access_token": "fake"}))
+        self.enterContext(patch.object(youtube, "credentials_for_upload", return_value={"access_token": "fake"}))
         self.network = self.enterContext(patch.object(youtube.urllib.request, "urlopen"))
 
     def create(self, **overrides):

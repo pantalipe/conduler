@@ -1,5 +1,6 @@
 # Auth tokens — contains API credentials, never commit
 auth/tokens.json
+auth/youtube/
 insta.txt
 
 # Google OAuth client secret — never commit
