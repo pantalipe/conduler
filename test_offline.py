@@ -23,6 +23,7 @@ def run():
              patch.object(config, "YOUTUBE_TOKENS_DIR", str(root / "youtube")), \
              patch.object(oauth_flow, "TOKENS_FILE", str(root / "tokens.json")):
             # main's import-time Scheduler is isolated before importing any test.
+            import test_shorts_report
             import test_approval_gate
             import test_jobs_channel
             import test_utm
@@ -31,7 +32,7 @@ def run():
             suite = unittest.TestSuite()
             for module in (test_jobs_channel, test_utm):
                 suite.addTests(unittest.FunctionTestCase(test) for test in module.ALL_TESTS)
-            for module in (test_youtube_privacy, test_youtube_auth, test_approval_gate):
+            for module in (test_youtube_privacy, test_youtube_auth, test_approval_gate, test_shorts_report):
                 suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
             return unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
 

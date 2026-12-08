@@ -218,3 +218,66 @@ start a normal service, worker, OAuth session or real platform publication.
 - [ ] Direct upload support for Instagram (no public URL required)
 - [ ] Automatic token refresh on expiry
 - [ ] Webhook notification after publishing
+
+## On-demand read-only Shorts pilot report
+
+`shorts_report.py` is a CLI, not a scheduler or background job. It never starts
+OAuth, publishes, edits metadata, applies editorial suggestions, or changes the
+active `schedules.json`. Copy `shorts_pilot.example.json`, choose the intended
+channel and actual pilot start date, and list published YouTube IDs under
+`videos: [{"video_id":"..."}]`. The example 2099 date is illustrative only.
+One invocation/manifest/credential set covers exactly one channel; video ownership
+is verified via Data API and Analytics `creatorContentType=SHORTS` rows. Duration
+or a hashtag is not treated as proof that a video is a Short.
+
+The proposal is three weeks Wednesday/Friday/Sunday at 18:00 America/Sao_Paulo,
+followed by three weeks daily at 18:00. **Do not start a phase before having two
+weeks of finalized, explicitly approved public YouTube videos in reserve**: 6 for
+the first phase, 14 for daily. `--reserve-ledger <jobs.json>` reads the existing
+ledger and validates exact files/hashes/approvals, deduplicating content and
+excluding consumed/scheduled/claimed/cancelled approvals. An omitted ledger
+means readiness is unverified, not permission to start. This readiness report is
+an operational start gate; it does not modify the active scheduler's dispatch.
+
+Future manual connection (not required for offline tests): enable YouTube
+Analytics and Data APIs, configure a **separate** OAuth client with
+`YOUTUBE_ANALYTICS_CLIENT_ID` / `YOUTUBE_ANALYTICS_CLIENT_SECRET`, callback
+`http://localhost:7073/callback`, and the existing stable expected channel IDs.
+Then explicitly authorize the intended channel. Use `panda py code "import analytics_auth_cli; raise SystemExit(analytics_auth_cli.main(['authorize','bitcoinfacil']))" --cwd conduler`
+for BitcoinFacil (replace it with `pandapoints` for the other channel). `status <channel>` is local only.
+Tokens live only in `auth/analytics/<channel>.json`, never in upload stores, with
+exact `yt-analytics.readonly` and `youtube.readonly` scopes. Each live report verifies
+channel identity; refresh, when needed, updates only that separate token file.
+
+Report invocations (project Python environment):
+
+```text
+python shorts_report.py --channel bitcoinfacil --pilot my-pilot.json --live --reserve-ledger jobs.json
+python shorts_report.py --channel bitcoinfacil --pilot my-pilot.json --fixture my-fixture.json --as-of 2026-02-25T00:00:00+00:00
+```
+
+Offline checks: `panda py run-project conduler test_offline.py`. Fixtures and
+entrypoint mocks cover reports, readiness, OAuth code/state/identity/scopes,
+missing authorization and read-only request construction; no connection is opened.
+
+Each video's window is the first **seven Pacific API calendar dates including
+publication date**, not exact 168 hours or Brasília days. Publication dates from
+Data API determine phase in Brasília. A full final date must elapse, then daily
+rows for both metrics must cover all seven dates before comparison. Suppressed,
+missing or late rows remain incomplete/unknown, never zero. Aggregate
+`averageViewPercentage` comes directly from the window API query, never from an
+unweighted average of days. Phase medians describe per-video results; incomplete
+windows and videos published outside the proposed slot minute are listed separately,
+and phases are not pooled or claimed causal.
+
+Traffic queries use supported `engagedViews,views` with `YT_SEARCH` versus
+`SHORTS` (Shorts feed), separately from retention. Missing source rows remain null.
+Phase traffic totals use only fully available same-window videos and disclose
+coverage. Search detail requests use `YT_SEARCH`, `maxResults=25`, `sort=-views`;
+returned real terms yield **future editorial suggestions for human review only**.
+Privacy suppression/API unavailability does not trigger invented terms.
+Stayed-to-watch is not approximated: verify it in YouTube Studio.
+
+Contracts verified against official [channel reports](https://developers.google.com/youtube/analytics/channel_reports),
+[metrics](https://developers.google.com/youtube/analytics/metrics) and
+[dimensions/timezones](https://developers.google.com/youtube/analytics/dimensions).

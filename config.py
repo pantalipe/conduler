@@ -65,3 +65,9 @@ TIKTOK_CLIENT_SECRET = os.environ.get("TIKTOK_CLIENT_SECRET", "")
 
 # Local secret known to Felipe; approvals are disabled when unset. Never expose via HTTP.
 APPROVAL_KEY = os.environ.get("CONDULER_APPROVAL_KEY", "")
+
+# Separate readonly Analytics identity, never reused by upload.
+ANALYTICS_TOKENS_DIR = os.path.join(BASE_DIR, "auth", "analytics")
+ANALYTICS_CLIENT_ID = os.environ.get("YOUTUBE_ANALYTICS_CLIENT_ID", "")
+ANALYTICS_CLIENT_SECRET = os.environ.get("YOUTUBE_ANALYTICS_CLIENT_SECRET", "")
+ANALYTICS_REDIRECT_PORT = 7073

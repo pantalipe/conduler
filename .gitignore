@@ -36,3 +36,6 @@ build/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Separate per-channel read-only Analytics authorization
+auth/analytics/
