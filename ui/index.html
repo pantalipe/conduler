@@ -136,38 +136,40 @@
     <!-- Schedule -->
     <div class="page active" id="page-schedule">
       <div class="page-header">
-        <h1>New scheduled post</h1>
-        <p>Select a video, fill in the details and pick a publish time.</p>
+        <h1>Review, approve and schedule one new video</h1>
+        <p>Select a new version, review its exact file and destination, approve as Felipe, then schedule. Legacy videos are blocked.</p>
       </div>
       <div class="card">
         <div class="form-group">
           <label>Video file</label>
-          <select id="sched-file" style="cursor:pointer"></select>
+          <select id="sched-file" style="cursor:pointer" onchange="selectCandidate()"></select>
+          <p id="review-version" class="folder-path"></p>
+          <video id="review-video" controls preload="none" style="width:100%;max-height:320px;margin-top:12px"></video>
         </div>
         <div class="grid2">
           <div class="form-group">
             <label>Title</label>
-            <input id="sched-title" type="text" placeholder="Post title">
+            <input readonly id="sched-title" type="text" placeholder="Post title">
           </div>
           <div class="form-group">
-            <label>Publish at</label>
+            <label>Publish at (optional override; blank uses the next configured slot)</label>
             <input id="sched-datetime" type="datetime-local">
           </div>
         </div>
         <div class="form-group">
           <label>Channel</label>
-          <select id="sched-channel">
+          <select id="sched-channel" onchange="clearApproval()">
             <option value="bitcoinfacil">bitcoinfacil</option>
             <option value="pandapoints">pandapoints</option>
           </select>
         </div>
         <div class="form-group">
           <label>Description / Caption</label>
-          <textarea id="sched-desc" placeholder="Post text, hashtags..."></textarea>
+          <textarea readonly id="sched-desc" placeholder="Post text, hashtags..."></textarea>
         </div>
         <div class="form-group">
           <label>Tags (comma-separated)</label>
-          <input id="sched-tags" type="text" placeholder="shorts, bitcoin, crypto">
+          <input readonly id="sched-tags" type="text" placeholder="shorts, bitcoin, crypto">
         </div>
         <div class="form-group">
           <label>Platforms</label>
@@ -179,12 +181,19 @@
         </div>
         <div class="form-group" id="sched-youtube-privacy-group" hidden>
           <label for="sched-youtube-privacy">YouTube visibility</label>
-          <select id="sched-youtube-privacy">
+          <select id="sched-youtube-privacy" onchange="clearApproval()">
             <option value="public">Public</option>
             <option value="private">Private (YouTube only)</option>
           </select>
         </div>
-        <button class="btn btn-primary" onclick="createJob()">Schedule post</button>
+        <div class="form-group">
+          <label for="approval-key">Felipe's local approval key</label>
+          <input id="approval-key" type="password" autocomplete="off" placeholder="Required only to approve; never saved in the browser">
+        </div>
+        <div class="form-group"><label style="text-transform:none"><input id="approval-confirm" type="checkbox" style="width:auto"> I am Felipe and explicitly approve this exact version and selected destination.</label></div>
+        <button class="btn btn-primary" onclick="approveVersion()">Approve this version and destination</button>
+        <button id="schedule-approved" class="btn btn-primary" onclick="createJob()" disabled>Schedule approved version</button>
+        <p id="approval-state" class="folder-path">No approval selected. Choose exactly one platform.</p>
       </div>
     </div>
 
@@ -269,7 +278,7 @@
 <div id="toast"></div>
 
 <script>
-const API = 'http://127.0.0.1:7071';
+const API = typeof location === 'undefined' ? 'http://127.0.0.1:7071' : location.origin;
 
 document.querySelectorAll('.nav-item').forEach(item => {
   item.addEventListener('click', () => {
@@ -304,25 +313,81 @@ function platDot(p) {
   if (p === 'tiktok')    return '<span class="dot-tt">&#9679;</span>';
   return '&#9679;';
 }
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 function badgeFor(status) {
-  return '<span class="badge badge-' + status + '">' + status + '</span>';
+  const safe = escapeHTML(status);
+  return '<span class="badge">' + safe + '</span>';
 }
 
+let reviewCandidates = [];
+let approvedSelection = null;
+function clearApproval() {
+  approvedSelection = null;
+  document.getElementById('schedule-approved').disabled = true;
+  document.getElementById('approval-confirm').checked = false;
+  document.getElementById('approval-state').textContent = 'No approval selected. Approve this version and destination first.';
+}
 async function loadWatchFiles() {
   try {
-    const r = await fetch(API + '/api/watch_folder');
+    const r = await fetch(API + '/api/candidates');
     const d = await r.json();
+    reviewCandidates = d.candidates || [];
     const sel = document.getElementById('sched-file');
-    sel.innerHTML = d.files.length
-      ? d.files.map(f => '<option value="' + d.folder + '/' + f + '">' + f + '</option>').join('')
-      : '<option value="">— no videos in watch folder —</option>';
-  } catch(e) {
-    document.getElementById('sched-file').innerHTML = '<option>Server offline</option>';
-  }
+    sel.innerHTML = '<option value="">— choose one version to review —</option>';
+    for (const c of reviewCandidates) {
+      const option = document.createElement('option');
+      option.value = c.id;
+      option.textContent = c.status + ' · ' + c.video_path.split(/[\\/]/).pop() + ' · ' + c.fingerprint.sha256.slice(0, 12);
+      option.disabled = c.status === 'legacy_blocked';
+      sel.appendChild(option);
+    }
+    clearApproval();
+  } catch(e) { toast('Review queue unavailable.', 'var(--red)'); }
+}
+function selectCandidate() {
+  clearApproval();
+  const c = reviewCandidates.find(c => c.id === document.getElementById('sched-file').value);
+  if (!c) return;
+  document.getElementById('sched-channel').value = c.channel;
+  document.getElementById('sched-title').value = c.title;
+  document.getElementById('sched-desc').value = c.description;
+  document.getElementById('sched-tags').value = c.tags.join(', ');
+  document.getElementById('review-version').textContent = c.video_path + ' · SHA-256 ' + c.fingerprint.sha256 + ' · ' + c.status;
+  document.getElementById('review-video').src = API + '/api/candidates/' + c.id + '/video';
+}
+function selection() {
+  const candidate = reviewCandidates.find(c => c.id === document.getElementById('sched-file').value);
+  const platforms = [..._selectedPlats];
+  const privacy = platforms.includes('youtube') ? document.getElementById('sched-youtube-privacy').value : 'public';
+  return {candidate, platforms, privacy, channel: document.getElementById('sched-channel').value};
+}
+async function approveVersion() {
+  const s = selection();
+  const key = document.getElementById('approval-key').value;
+  if (!s.candidate || s.candidate.status === 'legacy_blocked') return toast('Select a new review version.', 'var(--red)');
+  if (s.platforms.length !== 1) return toast('Select exactly one destination platform.', 'var(--red)');
+  if (s.channel !== s.candidate.channel) return toast('Destination channel must match this video.', 'var(--red)');
+  if (!key || !document.getElementById('approval-confirm').checked) return toast('Felipe must enter the key and explicitly confirm.', 'var(--red)');
+  try {
+    const r = await fetch(API + '/api/candidates/' + s.candidate.id + '/approve', {
+      method:'POST', headers:{'Content-Type':'application/json', 'X-Approval-Key':key},
+      body:JSON.stringify({fingerprint:s.candidate.fingerprint, channel:s.channel, platforms:s.platforms,
+        youtube_privacy:s.privacy, confirmation:'Felipe approves this version and destination'})
+    });
+    const d = await r.json();
+    document.getElementById('approval-key').value = '';
+    if (!r.ok) return toast(d.error, 'var(--red)');
+    approvedSelection = {id:d.approval_id, candidate:s.candidate.id, channel:s.channel, platforms:s.platforms.join(','), privacy:s.privacy};
+    document.getElementById('schedule-approved').disabled = false;
+    document.getElementById('approval-state').textContent = 'Felipe approved SHA-256 ' + s.candidate.fingerprint.sha256.slice(0,12) + ' → ' + s.channel + '/' + s.platforms[0] + ' (' + s.privacy + '). Schedule the next configured slot, or explicitly override the time.';
+  } catch(e) { toast('Approval unavailable.', 'var(--red)'); }
 }
 
 const _selectedPlats = new Set();
 function togglePlat(el) {
+  clearApproval();
   const p = el.dataset.plat;
   if (_selectedPlats.has(p)) {
     _selectedPlats.delete(p);
@@ -336,28 +401,28 @@ function togglePlat(el) {
 }
 
 async function createJob() {
-  const videoPath = document.getElementById('sched-file').value;
-  const title     = document.getElementById('sched-title').value.trim();
-  const channel   = document.getElementById('sched-channel').value;
-  const desc      = document.getElementById('sched-desc').value.trim();
-  const tagsRaw   = document.getElementById('sched-tags').value;
-  const dtLocal   = document.getElementById('sched-datetime').value;
-  const platforms = [..._selectedPlats];
-  const privacy = platforms.includes('youtube') ? document.getElementById('sched-youtube-privacy').value : 'public';
-
-  if (!videoPath)        return toast('Select a video file.', 'var(--red)');
-  if (!dtLocal)          return toast('Set a publish time.', 'var(--red)');
-  if (!platforms.length) return toast('Select at least one platform.', 'var(--red)');
+  const s = selection();
+  const platforms = s.platforms;
+  const privacy = s.privacy;
   if (privacy === 'private' && platforms.length !== 1) return toast('Private uploads require YouTube only.', 'var(--red)');
+  if (!approvedSelection || !s.candidate || approvedSelection.candidate !== s.candidate.id || approvedSelection.channel !== s.channel || approvedSelection.platforms !== platforms.join(',') || approvedSelection.privacy !== privacy) {
+    clearApproval();
+    return toast('Approve this exact version and destination first.', 'var(--red)');
+  }
+  const videoPath = s.candidate.video_path;
+  const title = s.candidate.title;
+  const channel = s.channel;
+  const desc = s.candidate.description;
+  const dtLocal = document.getElementById('sched-datetime').value;
 
-  const scheduledAt = new Date(dtLocal).toISOString();
-  const tags = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
+  const scheduledAt = dtLocal ? new Date(dtLocal).toISOString() : null;
+  const tags = s.candidate.tags;
 
   try {
     const r = await fetch(API + '/api/jobs', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ video_path: videoPath, title, channel, description: desc, tags, platforms, scheduled_at: scheduledAt, youtube_privacy: privacy }),
+      body: JSON.stringify({ video_path: videoPath, title, channel, description: desc, tags, cta:s.candidate.cta, platforms, scheduled_at: scheduledAt, youtube_privacy: privacy, approval_id:approvedSelection.id }),
     });
     const d = await r.json();
     if (r.ok) {
@@ -385,11 +450,11 @@ async function loadJobs(status) {
       const name   = j.title || j.video_path.split(/[\\\/]/).pop();
       const plats  = j.platforms.map(platDot).join(' ') + (j.youtube_privacy === 'private' ? ' YouTube private' : '');
       const cancel = j.status === 'pending'
-        ? '<button class="btn btn-danger" onclick="cancelJob(\'' + j.id + '\')">Cancel</button>'
+        ? '<button class="btn btn-danger" onclick="cancelJob(\'' + encodeURIComponent(j.id).replace(/'/g, '%27') + '\')">Cancel</button>'
         : '';
       return '<div class="job-row">'
         + '<div>'
-        + '<div class="job-title">' + name + '</div>'
+        + '<div class="job-title">' + escapeHTML(name) + '</div>'
         + '<div class="job-meta">' + fmtDate(j.scheduled_at) + ' &nbsp;&middot;&nbsp; <span class="job-platforms">' + plats + '</span></div>'
         + '</div>'
         + '<div>' + badgeFor(j.status) + '</div>'
@@ -423,13 +488,13 @@ async function loadWatchFolder() {
     const r = await fetch(API + '/api/watch_folder');
     const d = await r.json();
     const fileRows = d.files.length
-      ? d.files.map(f => '<div class="file-item"><span class="file-name">' + f + '</span></div>').join('')
+      ? d.files.map(f => '<div class="file-item"><span class="file-name">' + escapeHTML(f) + '</span></div>').join('')
       : '<div class="empty">No videos in watch folder.</div>';
     el.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
       + '<span style="font-size:13px;font-weight:500">' + d.files.length + ' video(s) detected</span>'
       + '<button class="btn btn-sm" style="background:var(--bg3);border:1px solid var(--border);color:var(--text)" onclick="loadWatchFolder()">Refresh</button>'
       + '</div>'
-      + '<div class="folder-path">' + d.folder + '</div>'
+      + '<div class="folder-path">' + escapeHTML(d.folder) + '</div>'
       + '<div class="file-list">' + fileRows + '</div>';
   } catch(e) {
     el.innerHTML = '<div class="empty">Server offline.</div>';

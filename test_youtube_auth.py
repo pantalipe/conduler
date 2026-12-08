@@ -44,9 +44,11 @@ class ChannelAuthorizationTests(TestCase):
         self.enterContext(patch.object(config, "YOUTUBE_CLIENT_ID", "fake-client"))
         self.enterContext(patch.object(config, "YOUTUBE_CLIENT_SECRET", "fake-secret"))
         self.network = self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("Unmocked network")))
+        self.enterContext(patch.object(config, "WATCH_FOLDER", str(self.directory)))
         self.video = self.directory / "fake.mp4"
-        self.video.write_bytes(b"offline-video")
         self.scheduler = Scheduler(publish_job)
+        self.scheduler.initialize_intake()
+        self.video.write_bytes(b"offline-video")
         self.payload = {
             "channel": "pandapoints", "video_path": str(self.video), "platforms": ["youtube"],
             "scheduled_at": "2099-01-01T00:00:00+00:00", "youtube_privacy": "private",
@@ -61,17 +63,25 @@ class ChannelAuthorizationTests(TestCase):
         self.assertEqual(self.legacy.read_bytes(), self.legacy_bytes)
 
     def request(self, path, method="POST", payload=None):
-        handler = SimpleNamespace(path=path, _read_body=lambda: payload or self.payload)
+        handler = SimpleNamespace(path=path, _read_body=lambda: payload or self.payload, _local_mutation=lambda:True)
         with patch.object(main, "scheduler", self.scheduler), patch.object(main, "_json_response") as send:
             getattr(main.Handler, "do_" + method)(handler)
         return send.call_args.args[1:]
 
     def stored_job(self, channel="pandapoints"):
-        video = self.directory / (channel + ".mp4")
-        video.write_bytes(b"offline-video")
-        status, body = self.request("/api/jobs", payload={**self.payload, "channel": channel, "video_path": str(video)})
+        video = self.directory / (channel + "_render.mp4")
+        if not video.exists():
+            video.write_bytes(b"offline-video")
+        cid = self.scheduler.register_candidate(str(video), channel)
+        candidate = next(c for c in self.scheduler.list_candidates() if c["id"] == cid)
+        approval = self.scheduler.approve_candidate(cid, candidate["fingerprint"], channel, ["youtube"], "private")
+        status, body = self.request("/api/jobs", payload={**self.payload, "channel": channel, "video_path": str(video), "approval_id":approval})
         self.assertEqual(status, 201, body)
-        return Scheduler(publish_job).get_job(body["id"])
+        persisted = Scheduler(publish_job).get_job(body["id"])
+        # Router unit checks require the durable dispatch claim; no worker starts.
+        self.scheduler._jobs[body["id"]]["status"] = "running"
+        self.scheduler._save()
+        return {**persisted, "status":"running", "source_video_path":persisted["video_path"]}
 
     def upload_urls(self):
         return [call.args[0].full_url for call in self.network.call_args_list

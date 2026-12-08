@@ -8,14 +8,15 @@ const vm = require('node:vm');
 (async () => {
   const html = fs.readFileSync(path.join(__dirname, 'ui/index.html'), 'utf8');
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map((match) => [match[1], {
-    value: '', textContent: '', style: {}, classList: { add() {}, remove() {} },
+    value: '', textContent: '', style: {}, appendChild() {}, classList: { add() {}, remove() {} },
   }]));
   const requests = [];
-  let reply = { files: [], folder: '/fake' };
+  let reply = { candidates: [], files: [], folder: '/fake' };
   let ok = true;
   const context = vm.createContext({
     document: {
       querySelectorAll: () => [],
+      createElement: () => ({value:'', textContent:'', disabled:false}),
       getElementById: (id) => { assert(elements.has(id), `Missing real UI element: ${id}`); return elements.get(id); },
     },
     fetch: async (url, options) => { requests.push({ url, options }); return { ok, json: async () => reply }; },
@@ -49,11 +50,35 @@ const vm = require('node:vm');
   assert.match(elements.get('status-youtube-bitcoinfacil').textContent, /checked before every upload/);
 
   for (const [id, value] of Object.entries({
-    'sched-file': '/fake/video.mp4', 'sched-title': 'Offline private', 'sched-channel': 'bitcoinfacil',
+    'sched-file': 'candidate-1', 'sched-title': 'Offline private', 'sched-channel': 'bitcoinfacil',
     'sched-desc': '', 'sched-tags': '', 'sched-datetime': '2099-01-01T12:00', 'sched-youtube-privacy': 'private',
   })) elements.get(id).value = value;
   assert(html.includes('<option value="private">Private (YouTube only)</option>'));
   context.togglePlat({ dataset: { plat: 'youtube' } });
+  const candidate = {id:'candidate-1', channel:'bitcoinfacil', title:'Offline private', description:'',
+    tags:['literal,comma', '  preserved  '], cta:'', video_path:'/fake/bitcoinfacil_video.mp4',
+    status:'awaiting_review', fingerprint:{sha256:'a'.repeat(64), identity:[1,2,3,4,5]}};
+  vm.runInContext('reviewCandidates = ' + JSON.stringify([candidate]), context);
+  requests.length = 0;
+  await context.createJob();
+  assert.equal(requests.length, 0, 'No job before explicit approval');
+  elements.get('approval-key').value = 'fake-human-key';
+  elements.get('approval-confirm').checked = false;
+  await context.approveVersion();
+  assert.equal(requests.length, 0, 'Key alone is not explicit human confirmation');
+  elements.get('approval-confirm').checked = true;
+  reply = {approval_id:'approved-1'};
+  await context.approveVersion();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'http://127.0.0.1:7071/api/candidates/candidate-1/approve');
+  assert.equal(requests[0].options.headers['X-Approval-Key'], 'fake-human-key');
+  assert.equal(elements.get('approval-key').value, '', 'Never retain the approval key');
+  assert.equal(elements.get('schedule-approved').disabled, false);
+  const approval = JSON.parse(requests[0].options.body);
+  assert.equal(approval.confirmation, 'Felipe approves this version and destination');
+  assert.equal(approval.fingerprint.sha256, candidate.fingerprint.sha256);
+  assert.deepEqual(approval.platforms, ['youtube']);
+  assert.equal(approval.youtube_privacy, 'private');
   reply = { id: 'fake-job-123' };
   requests.length = 0;
   await context.createJob();
@@ -62,11 +87,14 @@ const vm = require('node:vm');
   const job = JSON.parse(requests[0].options.body);
   assert.equal(job.channel, 'bitcoinfacil');
   assert.equal(job.youtube_privacy, 'private');
+  assert.equal(job.approval_id, 'approved-1');
   assert.deepEqual(job.platforms, ['youtube']);
+  assert.deepEqual(job.tags, candidate.tags, 'Preserve exact reviewed metadata');
+  assert.equal(context.escapeHTML('<img onerror="bad">'), '&lt;img onerror=&quot;bad&quot;&gt;');
   context.togglePlat({ dataset: { plat: 'tiktok' } });
   requests.length = 0;
   await context.createJob();
   assert.equal(requests.length, 0);
   assert.equal(elements.get('toast').textContent, 'Private uploads require YouTube only.');
-  console.log('PASS: shipped UI channel routes, pending/saved states, API errors, private payload and crosspost guard (offline)');
+  console.log('PASS: shipped UI auth routes/states, explicit version approval, one destination, no implicit approval, key clearing, exact tags and scheduling (offline)');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

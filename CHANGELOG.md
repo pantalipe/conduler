@@ -59,3 +59,11 @@ All notable changes to conduler are documented here.
 - `jobs.example.json` — sample job queue format reference
 - Web UI at `http://127.0.0.1:7071` — Authentication, Schedule, and Queue tabs
 - Full UI and README in English
+
+## 2026-12-08 — Explicit review gate
+
+- Replaced folder auto-scheduling/moves with persistent per-version review intake.
+- Baseline legacy files remain blocked; Felipe approves one exact version/destination using a local key.
+- Scheduling and dispatch revalidate the approval; verified temporary snapshots prevent late substitutions.
+- Atomic ledger, one-use approvals and content/destination dedup survive restarts; interrupted jobs never auto-retry.
+- Offline gate regression and UI checks; corrected documentation of the actual Rotman folder bridge.

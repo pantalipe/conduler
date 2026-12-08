@@ -88,11 +88,55 @@ have a synthetic DOM/fetch check: `node test_youtube_ui.cjs` (Node required only
 for that optional check). These do not verify real Google consent or live channel
 ownership; those require the manual connections above.
 
-### 4. Schedule a video
+### 4. Review a new video, approve as Felipe, then schedule
 
-- Drop a video into the watch folder (default: `watch_input/`, configurable via `WATCH_FOLDER`)
-- In the **Schedule** tab, select the file, fill in title/description and pick a publish time
-- The scheduler checks the queue every 15 seconds and publishes when the time comes
+Set `CONDULER_APPROVAL_KEY` to a strong private secret known to Felipe in the
+server environment. An unset key disables approvals. The key is checked only on
+the separate approval endpoint, never returned by HTTP or stored in the browser.
+This is a trusted local operator credential, not a remote identity provider.
+Keep the service bound to loopback; do not expose it through a tunnel/proxy.
+
+On its **first start with this gate**, Conduler records a durable cutover baseline
+in the existing `jobs.json`: all video bytes already present in the watch
+folder (including archived subfolders) and readable paths from the legacy queue are legacy. The original files
+stay in place. Their SHA-256 hashes remain ineligible even if copied or renamed.
+Pending legacy jobs become `review_required`; interrupted `running` jobs also
+remain blocked rather than retrying a possibly completed upload. This cutover
+runs before HTTP, watcher or scheduler threads. No existing videos are promoted.
+New means a completed version first received **after this baseline**, whose bytes
+are not in that legacy set. This is a local intake boundary, not a proof of a
+video's creation date. Do not delete/reset the ledger to make old videos eligible.
+
+1. Render a new video and deliver it to `watch_input/` (or `WATCH_FOLDER`) with
+   `bitcoinfacil_` or `pandapoints_` prefix. Watcher registration creates only an
+   `awaiting_review` candidate. It never moves a video, chooses a slot or schedules.
+2. In **Schedule**, select one candidate/version. Review its local preview, exact
+   path, SHA-256, title, description and tags (taken from the optional JSON sidecar).
+   Legacy candidates are visibly disabled. Metadata is read-only for that version.
+3. Choose its matching channel, **one platform** and YouTube visibility. Felipe
+   enters the local key, checks the explicit version/destination confirmation and
+   clicks **Approve this version and destination**. No batch approval exists.
+4. Separately click **Schedule approved version** to use the next configured slot
+   from the existing `next_slot(channel, platform)` policy. The optional publish
+   time field retains the UI's explicit manual override. Each other platform needs
+   its own explicit review/approval/job. `schedules.json` and slot policy are unchanged;
+   slot selection occurs only after approval, when scheduling is requested.
+
+Approval binds the exact file identity and SHA-256, channel, platform, visibility
+and metadata. Replacing/touching the file invalidates scheduling/dispatch; the
+watcher records a fresh candidate for review. A restart preserves approvals and
+the duplicate ledger. Each approval can consume only one job, and the same bytes
+cannot create another job for the same channel/platform, including after failure
+or cancellation. There is no automatic retry. Investigate ambiguous/failed uploads
+with the operator instead of editing queue state or calling a publisher manually.
+
+Before dispatch, the queue revalidates approval, durably claims the job once, then
+copies the approved bytes into a temporary snapshot and verifies its hash. The
+publisher reads that snapshot, so a late replacement cannot change uploaded bytes.
+The router independently checks the persisted claim/approval. Persistence/read
+errors fail closed. `jobs.json` is replaced atomically and contains both queue and
+review ledger; retain it together. Run one Conduler instance per queue. The baseline binds its watch folder; changing
+that folder requires a separately configured queue, not resetting this ledger.
 
 ## Project structure
 
@@ -130,38 +174,47 @@ conduler/
 **YouTube** uploads directly from the local file — no public URL needed.
 For a private upload, select **YouTube** as the only platform and choose
 **Private** under **YouTube visibility**, or send `"youtube_privacy": "private"`
-in `POST /api/jobs`. Existing jobs and the watcher continue to default to public.
-Do not start the normal watcher to rehearse a single private upload: it may
-schedule other files independently. Use an isolated queue and confirm the account
-and the resulting visibility in YouTube Studio before treating a pilot as validated.
+when explicitly approving a new version. `POST /api/jobs` requires the resulting
+`approval_id` and identical approved metadata/destination. Missing visibility
+defaults to public only when that exact public destination was approved. A private
+upload also requires Felipe approval; the watcher cannot initiate one.
 
 **TikTok** requires app approval through the developer portal. The flow is fully implemented but only works with an approved app.
 
-## Rotman integration
+## Rotman integration and local HTTP contract
 
-Rotman notifies conduler automatically via `conduler_bridge.py` when a pipeline
-run completes. No changes are needed on the conduler side — the bridge calls
-conduler's existing `POST /api/jobs` endpoint.
+The actual Rotman `conduler_bridge.py:schedule_video` **copies** the rendered MP4
+to the watch folder and writes a sidecar JSON with title, description, tags and
+CTA. It does not call `/api/jobs`. A repeated render can overwrite the destination,
+which invalidates an earlier approval. No Rotman change is required for the gate.
+Sidecar fields such as `approved`, `approved_by` or `approval_id` have no authority.
 
-| Env var                  | Default                    | Description                                          |
-|--------------------------|----------------------------|------------------------------------------------------|
-| `CONDULER_URL`           | `http://127.0.0.1:7071`    | Base URL of this conduler instance                   |
-| `CONDULER_DELAY_MINUTES` | `30`                       | Minutes from pipeline completion before publishing   |
+- `GET /api/candidates`: per-version candidates, including blocked legacy versions.
+- `GET /api/candidates/{id}/video`: no-cache local preview; replaced files fail.
+- `POST /api/candidates`: register a completed file directly in the watch folder,
+  with matching channel prefix and optional metadata. Registration never approves.
+- `POST /api/candidates/{id}/approve`: requires `X-Approval-Key`, the selected
+  `fingerprint`, `channel`, single-element `platforms`, `youtube_privacy`, and
+  `confirmation: "Felipe approves this version and destination"`.
+- `POST /api/jobs`: requires `approval_id`, `video_path`, `channel`, one platform,
+  optional `scheduled_at` with timezone (otherwise the next configured slot), and
+  metadata exactly matching approval. Generic
+  approval flags are ignored. Repeating a consumed approval returns the same job,
+  without changing its time/state or scheduling another publication.
 
-Channel-to-platform mapping (defined in `conduler_bridge.py`):
+HTTP mutations accept only loopback callers with local Host and same local Origin
+(when supplied); wildcard CORS is disabled. The UI uses its own origin. A browser
+tab from another website cannot use a cross-origin approval request.
 
-| Channel         | Platforms                  |
-|-----------------|----------------------------|
-| bitcoinfacil    | YouTube, Instagram         |
-| pandapoints     | YouTube, TikTok            |
-
-If conduler is unreachable the pipeline still completes — a warning is logged
-and the video remains on disk for manual scheduling via the UI.
+The regression harness uses temporary files/queues, fake publishing and mocked
+platform HTTP only. It covers legacy/new unapproved candidates, valid versions,
+wrong channel/platform/visibility, substituted files, restart, duplicates, intake
+and alternate route attempts. It does not initialize the operator's baseline or
+start a normal service, worker, OAuth session or real platform publication.
 
 ## Roadmap
 
-- [x] Rotman integration — rotman's `conduler_bridge.py` POSTs finished videos to
-      `POST /api/jobs` on pipeline completion (HTTP handoff, not shared folder)
+- [x] Rotman shared-folder intake with individual Felipe approval before scheduling
 - [ ] Direct upload support for Instagram (no public URL required)
 - [ ] Automatic token refresh on expiry
 - [ ] Webhook notification after publishing

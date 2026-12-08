@@ -47,8 +47,19 @@ def test_post_jobs_forwards_channel_and_cta():
 
     original_scheduler = main.scheduler
     original_jobs_file = config.JOBS_FILE
+    original_watch = config.WATCH_FOLDER
     config.JOBS_FILE = tmp_jobs_path
+    video_temp = tempfile.TemporaryDirectory()
+    config.WATCH_FOLDER = video_temp.name
     main.scheduler = Scheduler(publisher_fn=lambda job: {p: {"ok": True, "url": "", "error": ""} for p in job["platforms"]})
+
+    main.scheduler.initialize_intake()
+    video = os.path.join(video_temp.name, "pandapoints_demo.mp4")
+    with open(video, "wb") as stream:
+        stream.write(b"offline-channel-video")
+    cid = main.scheduler.register_candidate(video, "pandapoints", title="Demo video", description="desc", tags=["demo"], cta="create_wallet")
+    candidate = main.scheduler.list_candidates()[0]
+    approval = main.scheduler.approve_candidate(cid, candidate["fingerprint"], "pandapoints", ["youtube"])
 
     server = HTTPServer((config.HOST, TEST_PORT), main.Handler)
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -57,7 +68,8 @@ def test_post_jobs_forwards_channel_and_cta():
 
     try:
         status, body = _request("POST", "/api/jobs", {
-            "video_path":   "C:/fake/pandapoints_demo.mp4",
+            "video_path":   video,
+            "approval_id": approval,
             "channel":      "pandapoints",
             "cta":          "create_wallet",
             "title":        "Demo video",
@@ -78,6 +90,8 @@ def test_post_jobs_forwards_channel_and_cta():
         server.server_close()
         main.scheduler = original_scheduler
         config.JOBS_FILE = original_jobs_file
+        config.WATCH_FOLDER = original_watch
+        video_temp.cleanup()
         if os.path.exists(tmp_jobs_path):
             os.remove(tmp_jobs_path)
 

@@ -1,3 +1,4 @@
+from unittest.mock import patch
 """
 test_utm.py — standalone sanity checks for utm.py and the per-platform
 UTM link injection in publisher_router.py. No pytest / test framework
@@ -127,6 +128,7 @@ def test_build_video_utm_url_join_community_forwards_channel_to_hub():
     assert q["utm_campaign"] == ["bitcoinfacil"], url
 
 
+@patch("publisher_router.validate_dispatch", new=lambda job: None)
 def test_publish_job_uses_distinct_link_per_platform():
     """
     Same job posted to 3 platforms must get 3 different utm_source values
@@ -174,6 +176,7 @@ def test_publish_job_uses_distinct_link_per_platform():
         publisher_router._PUBLISHERS = original_publishers
 
 
+@patch("publisher_router.validate_dispatch", new=lambda job: None)
 def test_publish_job_unknown_platform_error():
     job = {"id": "x", "channel": "pandapoints", "title": "t", "description": "d", "platforms": ["unknown_platform"]}
     results = publisher_router.publish_job(job)
@@ -181,6 +184,7 @@ def test_publish_job_unknown_platform_error():
     assert "não implementado" in results["unknown_platform"]["error"]
 
 
+@patch("publisher_router.validate_dispatch", new=lambda job: None)
 def test_publish_job_passes_cta_through_to_link():
     """A job with a declared cta must publish a link pointing at that CTA's path."""
     captured = {}

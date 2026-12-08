@@ -11,11 +11,7 @@ WATCH_FOLDER = os.environ.get(
 )
 POLL_INTERVAL = 10  # segundos entre cada varredura
 
-# Pasta para onde vídeos já agendados são movidos, para que o watcher
-# nunca os reprocesse após um restart (watch_input é sempre escaneado
-# do zero — "visto" precisa ser persistido movendo o arquivo, não
-# apenas guardado em memória).
-PROCESSED_FOLDER = os.path.join(WATCH_FOLDER, "processed")
+# No automatic file moves: watched videos remain available for individual review.
 
 # --- Extensões de vídeo aceitas ---
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv"}
@@ -66,3 +62,6 @@ YOUTUBE_CHANNEL_IDS = {
 # TikTok
 TIKTOK_CLIENT_KEY    = os.environ.get("TIKTOK_CLIENT_KEY", "")
 TIKTOK_CLIENT_SECRET = os.environ.get("TIKTOK_CLIENT_SECRET", "")
+
+# Local secret known to Felipe; approvals are disabled when unset. Never expose via HTTP.
+APPROVAL_KEY = os.environ.get("CONDULER_APPROVAL_KEY", "")

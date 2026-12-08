@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 class FolderWatcher:
     def __init__(self, on_new_video):
         self.on_new_video  = on_new_video
-        self.seen          = set()
+        self.seen          = {}
         self.watch_folder  = WATCH_FOLDER
         self.poll_interval = POLL_INTERVAL
         self._running      = False
@@ -36,18 +36,23 @@ class FolderWatcher:
 
             path = os.path.join(self.watch_folder, name)
 
-            if path in self.seen:
+            try:
+                stat = os.stat(path)
+                version = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
+            except OSError:
+                continue
+            if self.seen.get(path) == version:
                 continue
 
             # Aguarda o arquivo terminar de ser escrito (tamanho estável por 2s)
             if not self._is_stable(path):
                 continue
 
-            self.seen.add(path)
             logger.info("Novo vídeo detectado: %s", name)
 
             try:
                 self.on_new_video(path)
+                self.seen[path] = version
             except Exception as e:
                 logger.error("Erro ao processar %s: %s", name, e)
 

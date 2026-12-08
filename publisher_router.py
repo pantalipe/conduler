@@ -7,6 +7,7 @@ import logging
 from publishers import instagram, youtube, tiktok
 from utm import build_video_utm_url
 from config import DAPP_BASE_URL
+from scheduler import validate_dispatch
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,10 @@ def publish_job(job: dict) -> dict:
             p: {"ok": False, "url": "", "error": "Private uploads require YouTube as the only platform"}
             for p in platforms
         }
+    try:
+        validate_dispatch(job)
+    except Exception:
+        return {p: {"ok": False, "url": "", "error": "Valid claimed Felipe approval required"} for p in platforms}
     for platform in platforms:
         fn = _PUBLISHERS.get(platform)
         if not fn:

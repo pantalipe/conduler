@@ -9,14 +9,14 @@ Ponto de entrada do conduler.
 import json
 import logging
 import os
-import shutil
+import hmac
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import config
 from watcher import FolderWatcher
-from scheduler import Scheduler
+from scheduler import Scheduler, _fingerprint
 from publisher_router import publish_job
 from schedule_resolver import next_slot, load_schedules
 
@@ -30,7 +30,7 @@ scheduler = Scheduler(publisher_fn=publish_job)
 
 
 # ---------------------------------------------------------------------------
-# Helpers de auto-agendamento
+# Helpers de intake/revisão
 # ---------------------------------------------------------------------------
 
 def _parse_channel(filename: str) -> str | None:
@@ -49,45 +49,6 @@ def _parse_channel(filename: str) -> str | None:
         return prefix if prefix in known else None
     except Exception:
         return None
-
-
-def _archive_video(video_path: str, channel: str) -> str:
-    """
-    Move o vídeo (e seu sidecar JSON, se existir) de watch_input/ para
-    watch_input/processed/{channel}/, retornando o novo caminho do vídeo.
-
-    Isso é o que garante que o watcher nunca reprocesse o arquivo após
-    um restart do conduler — watch_input é sempre re-escaneado do zero,
-    então "já visto" precisa ser persistido tirando o arquivo da pasta
-    monitorada, não apenas guardado em memória. Também faz os jobs
-    agendados apontarem para um caminho estável em vez do arquivo
-    original, que deixa de existir.
-    """
-    dest_dir = os.path.join(config.PROCESSED_FOLDER, channel)
-    os.makedirs(dest_dir, exist_ok=True)
-
-    filename    = os.path.basename(video_path)
-    sidecar_src = os.path.splitext(video_path)[0] + ".json"
-    dest_video  = os.path.join(dest_dir, filename)
-
-    try:
-        shutil.move(video_path, dest_video)
-    except OSError as e:
-        logger.error(
-            "Falha ao arquivar vídeo '%s': %s — mantendo em watch_input (risco de reprocessamento).",
-            filename, e,
-        )
-        return video_path
-
-    if os.path.exists(sidecar_src):
-        dest_sidecar = os.path.join(dest_dir, os.path.basename(sidecar_src))
-        try:
-            shutil.move(sidecar_src, dest_sidecar)
-        except OSError as e:
-            logger.warning("Falha ao arquivar sidecar de '%s': %s", filename, e)
-
-    logger.info("Vídeo arquivado: %s → %s", filename, dest_video)
-    return dest_video
 
 
 def _read_sidecar(video_path: str) -> dict:
@@ -117,70 +78,15 @@ def _read_sidecar(video_path: str) -> dict:
 # ------------------------------------------------------------------
 
 def on_new_video(filepath: str):
-    """
-    Chamado pelo watcher quando um novo vídeo aparece na pasta.
-    Auto-agenda um job por plataforma no próximo slot ótimo do canal.
-    """
-    filename = os.path.basename(filepath)
-    channel  = _parse_channel(filename)
-
+    """Intake only: no move, approval, slot selection or publication."""
+    channel = _parse_channel(os.path.basename(filepath))
     if not channel:
-        logger.warning(
-            "Auto-agendamento ignorado — não foi possível identificar o canal em '%s'. "
-            "Use o prefixo do canal no nome do arquivo: {canal}_{slug}.mp4",
-            filename,
-        )
+        logger.warning("Unknown video channel: %s", os.path.basename(filepath))
         return
-
     meta = _read_sidecar(filepath)
-    title       = meta.get("title", "")
-    description = meta.get("description", "")
-    tags        = meta.get("tags", [])
-    cta         = meta.get("cta", "")
-
-    # Arquiva o vídeo (e sidecar) para fora de watch_input ANTES de
-    # agendar: garante que um restart do conduler não vai re-detectar e
-    # re-agendar este arquivo, e que os jobs referenciem o caminho final.
-    filepath = _archive_video(filepath, channel)
-
-    schedules        = load_schedules()
-    channel_cfg      = schedules["channels"][channel]
-    platforms        = channel_cfg.get("platforms", [])
-
-    created, skipped = [], []
-
-    for platform in platforms:
-        try:
-            slot    = next_slot(channel, platform)
-            job_id  = scheduler.add_job(
-                video_path   = filepath,
-                platforms    = [platform],
-                scheduled_at = slot,
-                title        = title,
-                description  = description,
-                tags         = tags,
-                channel      = channel,
-                cta          = cta,
-            )
-            created.append(f"{platform}@{slot}")
-            logger.info(
-                "Job auto-criado  [%s]  canal=%s  plataforma=%s  slot=%s",
-                job_id[:8], channel, platform, slot,
-            )
-        except Exception as e:
-            skipped.append(platform)
-            logger.error(
-                "Falha ao agendar %s/%s para '%s': %s",
-                channel, platform, filename, e,
-            )
-
-    if created:
-        logger.info(
-            "Auto-agendamento concluído para '%s' → %s",
-            filename, " | ".join(created),
-        )
-    if skipped:
-        logger.warning("Plataformas sem slot disponível: %s", skipped)
+    scheduler.register_candidate(filepath, channel, title=meta.get("title", ""),
+                                 description=meta.get("description", ""),
+                                 tags=meta.get("tags", []), cta=meta.get("cta", ""))
 
 
 # ------------------------------------------------------------------
@@ -192,7 +98,6 @@ def _json_response(handler, status, data):
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Access-Control-Allow-Origin", "*")
     handler.end_headers()
     handler.wfile.write(body)
 
@@ -217,11 +122,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- OPTIONS (CORS preflight) ---
     def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin",  "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+        _json_response(self, 403, {"error": "Cross-origin requests disabled"})
+
+    def _local_mutation(self):
+        # Reject DNS rebinding, browser cross-origin posts and remote callers.
+        host = self.headers.get("Host", "")
+        allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+        origin = self.headers.get("Origin")
+        if self.client_address[0] not in ("127.0.0.1", "::1") or host not in allowed or (origin and origin not in {"http://" + h for h in allowed}):
+            _json_response(self, 403, {"error": "Use the local Conduler UI"})
+            return False
+        return True
 
     # --- GET ---
     def do_GET(self):
@@ -233,6 +144,35 @@ class Handler(BaseHTTPRequestHandler):
             ui_path = os.path.join(os.path.dirname(__file__), "ui", "index.html")
             with open(ui_path, "r", encoding="utf-8") as f:
                 _html_response(self, f.read())
+            return
+
+        if path.startswith("/api/candidates/") and path.endswith("/video"):
+            candidate = next((c for c in scheduler.list_candidates() if c["id"] == path.split("/")[3]), None)
+            try:
+                if not candidate or _fingerprint(candidate["video_path"]) != candidate["fingerprint"]:
+                    raise ValueError("Review version replaced or missing")
+                # Snapshot the exact reviewed bytes before serving them.
+                import tempfile
+                import shutil
+                with tempfile.TemporaryFile() as snapshot:
+                    with open(candidate["video_path"], "rb") as source:
+                        shutil.copyfileobj(source, snapshot)
+                    if _fingerprint(candidate["video_path"]) != candidate["fingerprint"]:
+                        raise ValueError("Review version changed")
+                    size = snapshot.tell()
+                    snapshot.seek(0)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    shutil.copyfileobj(snapshot, self.wfile)
+            except (ValueError, OSError) as error:
+                _json_response(self, 409, {"error": str(error)})
+            return
+
+        if path == "/api/candidates":
+            _json_response(self, 200, {"candidates": scheduler.list_candidates()})
             return
 
         if path == "/api/jobs":
@@ -275,11 +215,42 @@ class Handler(BaseHTTPRequestHandler):
     # --- POST ---
     def do_POST(self):
         path = self.path.rstrip("/")
+        if not self._local_mutation():
+            return
+
+        if path == "/api/candidates":
+            try:
+                data = self._read_body()
+                candidate_id = scheduler.register_candidate(
+                    data["video_path"], data["channel"], title=data.get("title", ""),
+                    description=data.get("description", ""), tags=data.get("tags", []), cta=data.get("cta", ""))
+                _json_response(self, 201, {"id": candidate_id})
+            except (KeyError, ValueError, TypeError, OSError) as error:
+                _json_response(self, 400, {"error": str(error)})
+            return
+
+        if path.startswith("/api/candidates/") and path.endswith("/approve"):
+            key = self.headers.get("X-Approval-Key", "")
+            if not config.APPROVAL_KEY or not hmac.compare_digest(key, config.APPROVAL_KEY):
+                _json_response(self, 403, {"error": "Felipe's local approval key required"})
+                return
+            try:
+                data = self._read_body()
+                if data.get("confirmation") != "Felipe approves this version and destination":
+                    raise ValueError("Explicit Felipe confirmation required")
+                approval_id = scheduler.approve_candidate(path.split("/")[3], data["fingerprint"],
+                    data["channel"], data["platforms"], data.get("youtube_privacy", "public"))
+                _json_response(self, 201, {"approval_id": approval_id})
+            except (KeyError, ValueError, TypeError, OSError) as error:
+                _json_response(self, 400, {"error": str(error)})
+            return
 
         # Criar job
         if path == "/api/jobs":
-            data = self._read_body()
             try:
+                data = self._read_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Expected JSON object")
                 channel = data.get("channel", "")
                 if not channel:
                     raise ValueError("Campo 'channel' é obrigatório — sem ele o job cai em utm_campaign=unknown.")
@@ -287,19 +258,26 @@ class Handler(BaseHTTPRequestHandler):
                 if channel not in known_channels:
                     raise ValueError(f"Canal desconhecido: '{channel}'. Deve ser um de: {sorted(known_channels)}")
 
+                platforms = data["platforms"]
+                if not isinstance(platforms, list) or len(platforms) != 1:
+                    raise ValueError("Select exactly one destination platform")
+                # Reject missing approval BEFORE consulting/consuming any slot.
+                if not data.get("approval_id"):
+                    raise ValueError("Explicit Felipe approval required")
                 job_id = scheduler.add_job(
                     video_path   = data["video_path"],
                     platforms    = data["platforms"],
-                    scheduled_at = data["scheduled_at"],
+                    scheduled_at = data.get("scheduled_at") or next_slot(channel, data["platforms"][0]),
                     title        = data.get("title", ""),
                     description  = data.get("description", ""),
                     tags         = data.get("tags", []),
                     channel      = channel,
                     cta          = data.get("cta", ""),
                     youtube_privacy = data.get("youtube_privacy", "public"),
+                    approval_id = data.get("approval_id"),
                 )
                 _json_response(self, 201, {"id": job_id})
-            except (KeyError, ValueError) as e:
+            except (KeyError, ValueError, TypeError, OSError) as e:
                 _json_response(self, 400, {"error": str(e)})
             return
 
@@ -353,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- DELETE ---
     def do_DELETE(self):
+        if not self._local_mutation():
+            return
         path = self.path.rstrip("/")
         if path.startswith("/api/jobs/"):
             job_id = path.split("/api/jobs/")[1]
@@ -370,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
 # ------------------------------------------------------------------
 
 def main():
+    server = HTTPServer((config.HOST, config.PORT), Handler)
+    scheduler.initialize_intake()
     watcher = FolderWatcher(on_new_video=on_new_video)
 
     t_watcher   = threading.Thread(target=watcher.run_forever,   daemon=True, name="watcher")
@@ -377,7 +359,6 @@ def main():
     t_watcher.start()
     t_scheduler.start()
 
-    server = HTTPServer((config.HOST, config.PORT), Handler)
     logger.info("conduler rodando em http://%s:%d", config.HOST, config.PORT)
 
     try:

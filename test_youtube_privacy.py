@@ -15,10 +15,14 @@ import main
 class YouTubePrivacyTests(TestCase):
     def setUp(self):
         temp = self.enterContext(TemporaryDirectory())
-        self.video = Path(temp) / "sample.mp4"
-        self.video.write_bytes(b"fake-video")
+        self.video = Path(temp) / "pandapoints_sample.mp4"
         self.enterContext(patch.object(config, "JOBS_FILE", str(Path(temp) / "jobs.json")))
+        self.enterContext(patch.object(config, "WATCH_FOLDER", temp))
         self.scheduler = Scheduler(publish_job)
+        self.scheduler.initialize_intake()
+        self.video.write_bytes(b"fake-video")
+        cid = self.scheduler.register_candidate(str(self.video), "pandapoints", title="Offline pilot")
+        self.candidate = self.scheduler.list_candidates()[0]
         self.payload = {
             "video_path": str(self.video),
             "platforms": ["youtube"],
@@ -30,7 +34,13 @@ class YouTubePrivacyTests(TestCase):
         self.network = self.enterContext(patch.object(youtube.urllib.request, "urlopen"))
 
     def create(self, **overrides):
-        handler = SimpleNamespace(path="/api/jobs", _read_body=lambda: {**self.payload, **overrides})
+        payload = {**self.payload, **overrides}
+        try:
+            payload["approval_id"] = self.scheduler.approve_candidate(self.candidate["id"], self.candidate["fingerprint"],
+                payload["channel"], payload["platforms"], payload.get("youtube_privacy", "public"))
+        except ValueError:
+            pass
+        handler = SimpleNamespace(path="/api/jobs", _read_body=lambda: payload, _local_mutation=lambda:True)
         with patch.object(main, "scheduler", self.scheduler), patch.object(main, "_json_response") as respond:
             main.Handler.do_POST(handler)
         _, status, body = respond.call_args.args
@@ -41,7 +51,9 @@ class YouTubePrivacyTests(TestCase):
         init.__enter__.return_value.getheader.return_value = "https://example.invalid/upload"
         finish.__enter__.return_value.read.return_value = b'{"id":"offline-test"}'
         self.network.side_effect = [init, finish]
-        result = publish_job(job)
+        self.scheduler._jobs[job["id"]]["status"] = "running"
+        self.scheduler._save()
+        result = publish_job({**job, "source_video_path":job["video_path"]})
         self.assertTrue(result["youtube"]["ok"], result)
         self.assertEqual(self.network.call_count, 2)
         request = self.network.call_args_list[0].args[0]
@@ -56,8 +68,9 @@ class YouTubePrivacyTests(TestCase):
         self.assertEqual(job["youtube_privacy"], "private")
         self.simulate_upload(job, "private")
 
-    def test_legacy_job_still_public(self):
-        self.simulate_upload(self.payload, "public")
+    def test_legacy_job_without_approval_blocked(self):
+        self.assertFalse(publish_job(self.payload)["youtube"]["ok"])
+        self.network.assert_not_called()
 
     def test_api_omission_still_public(self):
         status, body = self.create()
@@ -71,8 +84,8 @@ class YouTubePrivacyTests(TestCase):
         self.network.assert_not_called()
 
     def test_private_conflict_with_existing_cross_platform_job(self):
-        self.assertEqual(self.create(platforms=["youtube", "tiktok"])[0], 201)
-        self.assertEqual(self.create(youtube_privacy="private")[0], 400)
+        self.assertEqual(self.create(platforms=["youtube", "tiktok"])[0], 400)
+        self.assertEqual(self.create(youtube_privacy="private")[0], 201)
         self.assertEqual(len(self.scheduler.list_jobs()), 1)
         self.network.assert_not_called()
 
