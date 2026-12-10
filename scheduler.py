@@ -57,8 +57,6 @@ def _destination(channel, platforms, privacy):
         raise ValueError("Select exactly one destination platform per approval/job")
     if not isinstance(privacy, str) or privacy not in VALID_PRIVACIES:
         raise ValueError("Invalid youtube_privacy: expected public or private")
-    if channel == config.NOVELAS_CHANNEL and privacy != "private":
-        raise ValueError("Novelas da Toca pilot requires private YouTube visibility")
     if privacy == "private" and platforms != ["youtube"]:
         raise ValueError("Private uploads require YouTube as the only platform")
 
@@ -187,7 +185,7 @@ class Scheduler:
             self._check_storage()
             if self._baseline is None:
                 raise ValueError("Intake baseline not initialized; review disabled")
-            _destination(channel, ["youtube"], "private" if channel == config.NOVELAS_CHANNEL else "public")
+            _destination(channel, ["youtube"], "public")
             path = self._intake_path(video_path, channel)
             fingerprint = _fingerprint(path)
             for candidate in self._candidates.values():

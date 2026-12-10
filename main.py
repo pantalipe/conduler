@@ -104,6 +104,12 @@ def _json_response(handler, status, data):
     handler.wfile.write(body)
 
 
+def _requested_visibility(data):
+    if data["channel"] == config.NOVELAS_CHANNEL and "youtube_privacy" not in data:
+        raise ValueError("Choose YouTube visibility explicitly for Novelas da Toca")
+    return data.get("youtube_privacy", "public")
+
+
 def _html_response(handler, html: str):
     body = html.encode()
     handler.send_response(200)
@@ -253,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("confirmation") != "Felipe approves this version and destination":
                     raise ValueError("Explicit Felipe confirmation required")
                 approval_id = scheduler.approve_candidate(path.split("/")[3], data["fingerprint"],
-                    data["channel"], data["platforms"], data.get("youtube_privacy", "public"))
+                    data["channel"], data["platforms"], _requested_visibility(data))
                 _json_response(self, 201, {"approval_id": approval_id})
             except (KeyError, ValueError, TypeError, OSError) as error:
                 _json_response(self, 400, {"error": str(error)})
@@ -278,10 +284,11 @@ class Handler(BaseHTTPRequestHandler):
                 # Reject missing approval BEFORE consulting/consuming any slot.
                 if not data.get("approval_id"):
                     raise ValueError("Explicit Felipe approval required")
+                visibility = _requested_visibility(data)
                 scheduled_at = data.get("scheduled_at")
                 if channel == config.NOVELAS_CHANNEL:
                     if scheduled_at:
-                        raise ValueError("Novelas da Toca pilot allows immediate private upload only")
+                        raise ValueError("Novelas da Toca uses immediate uploads only")
                     scheduled_at = datetime.now(timezone.utc).isoformat()
                 job_id = scheduler.add_job(
                     video_path   = data["video_path"],
@@ -292,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                     tags         = data.get("tags", []),
                     channel      = channel,
                     cta          = data.get("cta", ""),
-                    youtube_privacy = data.get("youtube_privacy", "public"),
+                    youtube_privacy = visibility,
                     approval_id = data.get("approval_id"),
                 )
                 _json_response(self, 201, {"id": job_id})

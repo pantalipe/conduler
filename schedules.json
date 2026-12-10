@@ -10,7 +10,7 @@
   "channels": {
     "novelasdatoca": {
       "language": "pt-BR",
-      "description": "Novelas da Toca: private YouTube pilot",
+      "description": "Novelas da Toca: immediate YouTube uploads only",
       "platforms": ["youtube"],
       "schedule": {"youtube": []}
     },

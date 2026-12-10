@@ -332,7 +332,12 @@ let reviewCandidates = [];
 let approvedSelection = null;
 function clearApproval() {
   approvedSelection = null;
-  document.getElementById('schedule-approved').disabled = true;
+  const submit = document.getElementById('schedule-approved');
+  submit.disabled = true;
+  const channel = document.getElementById('sched-channel').value;
+  const visibility = document.getElementById('sched-youtube-privacy').value;
+  submit.textContent = channel !== 'novelasdatoca' ? 'Schedule approved version'
+    : visibility === 'public' ? 'Publish publicly now' : 'Upload privately now';
   document.getElementById('approval-confirm').checked = false;
   document.getElementById('approval-state').textContent = 'No approval selected. Approve this version and destination first.';
 }
@@ -362,8 +367,8 @@ function selectCandidate() {
   const when = document.getElementById('sched-datetime');
   when.disabled = novelas;
   if (novelas) when.value = '';
-  document.getElementById('schedule-approved').textContent = novelas ? 'Upload privately now' : 'Schedule approved version';
   if (novelas) document.getElementById('sched-youtube-privacy').value = 'private';
+  clearApproval();
   document.getElementById('sched-title').value = c.title;
   document.getElementById('sched-desc').value = c.description;
   document.getElementById('sched-tags').value = c.tags.join(', ');
@@ -382,7 +387,7 @@ async function approveVersion() {
   if (!s.candidate || s.candidate.status === 'legacy_blocked') return toast('Select a new review version.', 'var(--red)');
   if (s.platforms.length !== 1) return toast('Select exactly one destination platform.', 'var(--red)');
   if (s.channel !== s.candidate.channel) return toast('Destination channel must match this video.', 'var(--red)');
-  if (s.channel === 'novelasdatoca' && (s.platforms[0] !== 'youtube' || s.privacy !== 'private')) return toast('Novelas da Toca requires private YouTube.', 'var(--red)');
+  if (s.channel === 'novelasdatoca' && s.platforms[0] !== 'youtube') return toast('Novelas da Toca uses YouTube only.', 'var(--red)');
   if (!key || !document.getElementById('approval-confirm').checked) return toast('Felipe must enter the key and explicitly confirm.', 'var(--red)');
   try {
     const r = await fetch(API + '/api/candidates/' + s.candidate.id + '/approve', {
@@ -395,7 +400,7 @@ async function approveVersion() {
     if (!r.ok) return toast(d.error, 'var(--red)');
     approvedSelection = {id:d.approval_id, candidate:s.candidate.id, channel:s.channel, platforms:s.platforms.join(','), privacy:s.privacy};
     document.getElementById('schedule-approved').disabled = false;
-    document.getElementById('approval-state').textContent = 'Felipe approved SHA-256 ' + s.candidate.fingerprint.sha256.slice(0,12) + ' → ' + s.channel + '/' + s.platforms[0] + ' (' + s.privacy + '). Schedule the next configured slot, or explicitly override the time.';
+    document.getElementById('approval-state').textContent = 'Felipe approved SHA-256 ' + s.candidate.fingerprint.sha256.slice(0,12) + ' → ' + s.channel + '/' + s.platforms[0] + ' (' + s.privacy + '). ' + (s.channel === 'novelasdatoca' ? 'The next button sends this video immediately.' : 'Schedule the next configured slot, or explicitly override the time.');
   } catch(e) { toast('Approval unavailable.', 'var(--red)'); }
 }
 

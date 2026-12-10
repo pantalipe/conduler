@@ -106,7 +106,7 @@ class ChannelAuthorizationTests(TestCase):
                 self.assertEqual(json.loads(requests[1].data)["status"]["privacyStatus"], "private")
                 self.assertEqual(requests[2].data, b"offline-video")
 
-    def test_novelas_pilot_is_channel_bound_private_and_immediate(self):
+    def test_novelas_is_channel_bound_and_requires_explicit_immediate_visibility(self):
         channel = "novelasdatoca"
         self.assertEqual(auth.expected_channel_id(channel), "UChgBMHCmcNKxFUpa5hPI2Hw")
         self.assertIsNone(auth.get_token(channel))
@@ -116,17 +116,24 @@ class ChannelAuthorizationTests(TestCase):
         self.assertEqual(self.scheduler.list_jobs(), [])
         cid = self.scheduler.register_candidate(str(video), channel)
         candidate = next(c for c in self.scheduler.list_candidates() if c["id"] == cid)
-        for platforms, visibility in ((["youtube"], "public"), (["tiktok"], "private")):
+        for platforms, visibility in ((["youtube"], None), (["tiktok"], "private")):
             with self.assertRaises(ValueError):
                 self.scheduler.approve_candidate(cid, candidate["fingerprint"], channel, platforms, visibility)
         approval = self.scheduler.approve_candidate(cid, candidate["fingerprint"], channel, ["youtube"], "private")
         payload = {**self.payload, "channel": channel, "video_path": str(video), "approval_id": approval}
         self.assertEqual(self.request("/api/jobs", payload=payload)[0], 400)
         self.assertEqual(self.request("/api/jobs", payload={**payload, "scheduled_at": None, "youtube_privacy": "public"})[0], 400)
+        no_visibility = {k: v for k, v in payload.items() if k != "youtube_privacy"}
+        self.assertEqual(self.request("/api/jobs", payload={**no_visibility, "scheduled_at": None})[0], 400)
+        with self.assertRaises(ValueError):
+            main._requested_visibility({"channel": channel})
+        public_approval = self.scheduler.approve_candidate(cid, candidate["fingerprint"], channel, ["youtube"], "public")
+        self.assertNotEqual(public_approval, approval)
         with patch.object(main, "next_slot", side_effect=AssertionError("Auto-scheduling forbidden")):
-            status, body = self.request("/api/jobs", payload={**payload, "scheduled_at": None})
+            status, body = self.request("/api/jobs", payload={**payload, "scheduled_at": None,
+                "approval_id": public_approval, "youtube_privacy": "public"})
         self.assertEqual(status, 201, body)
-        self.assertEqual(self.scheduler.get_job(body["id"])["youtube_privacy"], "private")
+        self.assertEqual(self.scheduler.get_job(body["id"])["youtube_privacy"], "public")
         self.assertEqual(auth.get_token("pandapoints")["access_token"], "panda-fake")
         self.assertEqual(auth.get_token("bitcoinfacil")["access_token"], "bitcoin-fake")
         self.network.assert_not_called()
