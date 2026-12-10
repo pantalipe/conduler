@@ -15,28 +15,6 @@ Pré-requisito: .env preenchido com as credenciais da plataforma desejada.
 """
 
 import sys
-import os
-
-
-def _load_dotenv(path=".env"):
-    """Carrega variáveis do .env sem dependências externas."""
-    env_path = os.path.join(os.path.dirname(__file__), path)
-    if not os.path.exists(env_path):
-        return
-    with open(env_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            key   = key.strip()
-            value = value.strip().strip('"').strip("'")
-            os.environ.setdefault(key, value)
-
-
-_load_dotenv()
-
-# Importa helpers do conduler
 from config import (
     TOKENS_FILE,
     YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET,

@@ -1,4 +1,26 @@
 import os
+from pathlib import Path
+
+
+def _load_dotenv(path=None):
+    """Load this project's local settings, preserving explicit OS overrides."""
+    source = Path(path) if path is not None else Path(__file__).with_name(".env")
+    if not source.is_file():
+        return
+    with source.open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = (item.strip() for item in line.split("=", 1))
+            if not key or not key.isascii() or not key.isidentifier():
+                continue
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            os.environ.setdefault(key, value)
+
+
+_load_dotenv()
 
 # --- Servidor ---
 HOST = "127.0.0.1"
