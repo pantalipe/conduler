@@ -39,7 +39,7 @@ class ChannelAuthorizationTests(TestCase):
         self.enterContext(patch.object(config, "JOBS_FILE", str(self.directory / "jobs.json")))
         self.enterContext(patch.object(oauth_flow, "TOKENS_FILE", str(self.directory / "legacy.json")))
         self.enterContext(patch.object(config, "YOUTUBE_CHANNEL_IDS", {
-            "pandapoints": PANDA_ID, "bitcoinfacil": BITCOIN_ID,
+            "pandapoints": PANDA_ID, "bitcoinfacil": BITCOIN_ID, "novelasdatoca": config.YOUTUBE_CHANNEL_IDS["novelasdatoca"],
         }))
         self.enterContext(patch.object(config, "YOUTUBE_CLIENT_ID", "fake-client"))
         self.enterContext(patch.object(config, "YOUTUBE_CLIENT_SECRET", "fake-secret"))
@@ -105,6 +105,31 @@ class ChannelAuthorizationTests(TestCase):
                 self.assertEqual([request.get_header("Authorization") for request in requests], ["Bearer " + bearer] * 3)
                 self.assertEqual(json.loads(requests[1].data)["status"]["privacyStatus"], "private")
                 self.assertEqual(requests[2].data, b"offline-video")
+
+    def test_novelas_pilot_is_channel_bound_private_and_immediate(self):
+        channel = "novelasdatoca"
+        self.assertEqual(auth.expected_channel_id(channel), "UChgBMHCmcNKxFUpa5hPI2Hw")
+        self.assertIsNone(auth.get_token(channel))
+        video = self.directory / "novelasdatoca_episode.mp4"
+        video.write_bytes(b"animated-episode")
+        self.assertEqual(main._parse_channel(video.name), channel)
+        self.assertEqual(self.scheduler.list_jobs(), [])
+        cid = self.scheduler.register_candidate(str(video), channel)
+        candidate = next(c for c in self.scheduler.list_candidates() if c["id"] == cid)
+        for platforms, visibility in ((["youtube"], "public"), (["tiktok"], "private")):
+            with self.assertRaises(ValueError):
+                self.scheduler.approve_candidate(cid, candidate["fingerprint"], channel, platforms, visibility)
+        approval = self.scheduler.approve_candidate(cid, candidate["fingerprint"], channel, ["youtube"], "private")
+        payload = {**self.payload, "channel": channel, "video_path": str(video), "approval_id": approval}
+        self.assertEqual(self.request("/api/jobs", payload=payload)[0], 400)
+        self.assertEqual(self.request("/api/jobs", payload={**payload, "scheduled_at": None, "youtube_privacy": "public"})[0], 400)
+        with patch.object(main, "next_slot", side_effect=AssertionError("Auto-scheduling forbidden")):
+            status, body = self.request("/api/jobs", payload={**payload, "scheduled_at": None})
+        self.assertEqual(status, 201, body)
+        self.assertEqual(self.scheduler.get_job(body["id"])["youtube_privacy"], "private")
+        self.assertEqual(auth.get_token("pandapoints")["access_token"], "panda-fake")
+        self.assertEqual(auth.get_token("bitcoinfacil")["access_token"], "bitcoin-fake")
+        self.network.assert_not_called()
 
     def test_missing_channel_token_has_no_legacy_or_other_channel_fallback(self):
         auth.clear_token("pandapoints")
@@ -178,7 +203,7 @@ class ChannelAuthorizationTests(TestCase):
     def test_status_is_local_and_separate_and_legacy_route_refused(self):
         code, result = self.request("/api/auth/status", "GET")
         self.assertEqual(code, 200)
-        self.assertEqual(set(result["youtube"]), {"pandapoints", "bitcoinfacil"})
+        self.assertEqual(set(result["youtube"]), {"pandapoints", "bitcoinfacil", "novelasdatoca"})
         self.assertEqual(result["youtube"]["pandapoints"]["state"], "saved_verification_required")
         self.assertNotIn("panda-fake", json.dumps(result))
         with patch("main.threading.Thread") as thread:

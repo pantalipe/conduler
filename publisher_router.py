@@ -6,7 +6,7 @@ Recebe um job do Scheduler e chama os publishers de cada plataforma.
 import logging
 from publishers import instagram, youtube, tiktok
 from utm import build_video_utm_url
-from config import DAPP_BASE_URL
+from config import DAPP_BASE_URL, NOVELAS_CHANNEL
 from scheduler import validate_dispatch
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,8 @@ def _description_with_utm_link(job: dict, platform: str) -> str:
     where the click actually came from — the same video posted to YouTube,
     Instagram, and TikTok gets three different links.
     """
+    if job.get("channel") == NOVELAS_CHANNEL:
+        return job.get("description", "")
     link = build_video_utm_url(
         DAPP_BASE_URL,
         platform=platform,

@@ -53,7 +53,10 @@ INSTAGRAM_APP_SECRET = os.environ.get("INSTAGRAM_APP_SECRET", "")
 # YouTube / Google
 YOUTUBE_CLIENT_ID     = os.environ.get("YOUTUBE_CLIENT_ID", "")
 YOUTUBE_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET", "")
+NOVELAS_CHANNEL = "novelasdatoca"
+
 YOUTUBE_CHANNEL_IDS = {
+    NOVELAS_CHANNEL: "UChgBMHCmcNKxFUpa5hPI2Hw",
     "pandapoints": os.environ.get("YOUTUBE_PANDAPOINTS_CHANNEL_ID", ""),
     # Stable ID supplied by the operator after the Bitcoin Facil pilot.
     "bitcoinfacil": os.environ.get("YOUTUBE_BITCOINFACIL_CHANNEL_ID", "UCL6vWlG0XfQeAoUEznBRbbw"),

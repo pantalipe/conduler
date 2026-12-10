@@ -12,6 +12,7 @@ import os
 import hmac
 import threading
 import urllib.parse
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import config
@@ -264,10 +265,15 @@ class Handler(BaseHTTPRequestHandler):
                 # Reject missing approval BEFORE consulting/consuming any slot.
                 if not data.get("approval_id"):
                     raise ValueError("Explicit Felipe approval required")
+                scheduled_at = data.get("scheduled_at")
+                if channel == config.NOVELAS_CHANNEL:
+                    if scheduled_at:
+                        raise ValueError("Novelas da Toca pilot allows immediate private upload only")
+                    scheduled_at = datetime.now(timezone.utc).isoformat()
                 job_id = scheduler.add_job(
                     video_path   = data["video_path"],
                     platforms    = data["platforms"],
-                    scheduled_at = data.get("scheduled_at") or next_slot(channel, data["platforms"][0]),
+                    scheduled_at = scheduled_at or next_slot(channel, data["platforms"][0]),
                     title        = data.get("title", ""),
                     description  = data.get("description", ""),
                     tags         = data.get("tags", []),

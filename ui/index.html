@@ -161,6 +161,7 @@
           <select id="sched-channel" onchange="clearApproval()">
             <option value="bitcoinfacil">bitcoinfacil</option>
             <option value="pandapoints">pandapoints</option>
+            <option value="novelasdatoca">Novelas da Toca</option>
           </select>
         </div>
         <div class="form-group">
@@ -249,6 +250,12 @@
           <div class="plat-name" style="color:var(--yt)">YouTube · BitcoinFacil</div>
           <div class="plat-status" id="status-youtube-bitcoinfacil">Checking...</div>
           <button class="btn-connect" id="btn-youtube-bitcoinfacil" onclick="connectPlatform('youtube', 'bitcoinfacil')">Connect</button>
+        </div>
+        <div class="auth-card">
+          <div class="auth-icon">&#9654;</div>
+          <div class="plat-name" style="color:var(--yt)">YouTube · Novelas da Toca</div>
+          <div class="plat-status" id="status-youtube-novelasdatoca">Checking...</div>
+          <button class="btn-connect" id="btn-youtube-novelasdatoca" onclick="connectPlatform('youtube', 'novelasdatoca')">Connect</button>
         </div>
         <div class="auth-card">
           <div class="auth-icon">&#9835;</div>
@@ -351,6 +358,12 @@ function selectCandidate() {
   const c = reviewCandidates.find(c => c.id === document.getElementById('sched-file').value);
   if (!c) return;
   document.getElementById('sched-channel').value = c.channel;
+  const novelas = c.channel === 'novelasdatoca';
+  const when = document.getElementById('sched-datetime');
+  when.disabled = novelas;
+  if (novelas) when.value = '';
+  document.getElementById('schedule-approved').textContent = novelas ? 'Upload privately now' : 'Schedule approved version';
+  if (novelas) document.getElementById('sched-youtube-privacy').value = 'private';
   document.getElementById('sched-title').value = c.title;
   document.getElementById('sched-desc').value = c.description;
   document.getElementById('sched-tags').value = c.tags.join(', ');
@@ -369,6 +382,7 @@ async function approveVersion() {
   if (!s.candidate || s.candidate.status === 'legacy_blocked') return toast('Select a new review version.', 'var(--red)');
   if (s.platforms.length !== 1) return toast('Select exactly one destination platform.', 'var(--red)');
   if (s.channel !== s.candidate.channel) return toast('Destination channel must match this video.', 'var(--red)');
+  if (s.channel === 'novelasdatoca' && (s.platforms[0] !== 'youtube' || s.privacy !== 'private')) return toast('Novelas da Toca requires private YouTube.', 'var(--red)');
   if (!key || !document.getElementById('approval-confirm').checked) return toast('Felipe must enter the key and explicitly confirm.', 'var(--red)');
   try {
     const r = await fetch(API + '/api/candidates/' + s.candidate.id + '/approve', {
@@ -415,7 +429,7 @@ async function createJob() {
   const desc = s.candidate.description;
   const dtLocal = document.getElementById('sched-datetime').value;
 
-  const scheduledAt = dtLocal ? new Date(dtLocal).toISOString() : null;
+  const scheduledAt = channel !== 'novelasdatoca' && dtLocal ? new Date(dtLocal).toISOString() : null;
   const tags = s.candidate.tags;
 
   try {
@@ -512,7 +526,7 @@ async function loadAuthStatus() {
       document.getElementById('btn-' + p).textContent    = connected ? 'Reconnect' : 'Connect';
       document.getElementById('btn-' + p).className      = 'btn-connect' + (connected ? ' connected' : '');
     });
-    ['pandapoints', 'bitcoinfacil'].forEach(channel => {
+    ['pandapoints', 'bitcoinfacil', 'novelasdatoca'].forEach(channel => {
       const entry = d.youtube[channel];
       const key = 'youtube-' + channel;
       const status = document.getElementById('status-' + key);
@@ -525,7 +539,7 @@ async function loadAuthStatus() {
       button.textContent = entry.authorized ? 'Reconnect' : 'Connect';
     });
   } catch(e) {
-    ['instagram', 'tiktok', 'youtube-pandapoints', 'youtube-bitcoinfacil'].forEach(p => {
+    ['instagram', 'tiktok', 'youtube-pandapoints', 'youtube-bitcoinfacil', 'youtube-novelasdatoca'].forEach(p => {
       document.getElementById('status-' + p).textContent = 'Server offline';
     });
   }

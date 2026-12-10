@@ -122,6 +122,12 @@ video's creation date. Do not delete/reset the ledger to make old videos eligibl
    its own explicit review/approval/job. `schedules.json` and slot policy are unchanged;
    slot selection occurs only after approval, when scheduling is requested.
 
+**Novelas da Toca pilot.** Use the separate YouTube authorization for
+channel "novelasdatoca" and files prefixed "novelasdatoca_". Choose YouTube
+and Private, approve the exact file, then select "Upload privately now".
+This pilot channel has no automatic time slots or other platforms; the API
+rejects public visibility and a scheduled time. It does not append a PandaPoints link.
+
 Approval binds the exact file identity and SHA-256, channel, platform, visibility
 and metadata. Replacing/touching the file invalidates scheduling/dispatch; the
 watcher records a fresh candidate for review. A restart preserves approvals and

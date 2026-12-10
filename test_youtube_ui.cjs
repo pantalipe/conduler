@@ -27,7 +27,7 @@ const vm = require('node:vm');
   await Promise.resolve();
   requests.length = 0;
 
-  for (const channel of ['pandapoints', 'bitcoinfacil']) {
+  for (const channel of ['pandapoints', 'bitcoinfacil', 'novelasdatoca']) {
     assert(html.includes(`onclick="connectPlatform('youtube', '${channel}')"`));
     await context.connectPlatform('youtube', channel);
     assert.equal(requests.at(-1).url, `http://127.0.0.1:7071/api/auth/youtube/${channel}`);
@@ -42,6 +42,7 @@ const vm = require('node:vm');
   reply = { instagram: false, tiktok: false, youtube: {
     pandapoints: { configured: false, authorized: false, state: 'configuration_pending', expected_channel_id: '' },
     bitcoinfacil: { configured: true, authorized: true, state: 'saved_verification_required', expected_channel_id: 'UC-fake' },
+    novelasdatoca: { configured: true, authorized: false, state: 'not_connected', expected_channel_id: 'UC-novelas' },
   } };
   await context.loadAuthStatus();
   assert.equal(elements.get('btn-youtube-pandapoints').disabled, true);

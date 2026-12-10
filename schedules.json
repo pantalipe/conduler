@@ -8,6 +8,12 @@
   "timezone": "America/Sao_Paulo",
   "gap_hours": 23,
   "channels": {
+    "novelasdatoca": {
+      "language": "pt-BR",
+      "description": "Novelas da Toca: private YouTube pilot",
+      "platforms": ["youtube"],
+      "schedule": {"youtube": []}
+    },
     "bitcoinfacil": {
       "language": "pt-BR",
       "description": "Canal de educação cripto em português",

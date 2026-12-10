@@ -9,7 +9,7 @@ import urllib.request
 
 import config
 
-CHANNELS = ("pandapoints", "bitcoinfacil")
+CHANNELS = tuple(config.YOUTUBE_CHANNEL_IDS)
 SCOPES = (
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
@@ -25,7 +25,7 @@ class YouTubeAuthError(ValueError):
 
 def require_channel(channel):
     if not isinstance(channel, str) or channel not in CHANNELS:
-        raise YouTubeAuthError("Canal YouTube ausente ou desconhecido; selecione pandapoints ou bitcoinfacil.")
+        raise YouTubeAuthError("Canal YouTube ausente ou desconhecido; selecione um canal configurado.")
     return channel
 
 

@@ -5,6 +5,7 @@ Script standalone para disparar o fluxo OAuth de cada plataforma.
 Uso:
     python auth_cli.py youtube pandapoints
     python auth_cli.py youtube bitcoinfacil
+    python auth_cli.py youtube novelasdatoca
     python auth_cli.py instagram
     python auth_cli.py tiktok
     python auth_cli.py status        # mostra quais tokens estão salvos
@@ -115,7 +116,7 @@ def main():
         platform = args[1].lower()
         if platform == "youtube":
             if len(args) != 3:
-                log.error("Uso: python auth_cli.py clear youtube <pandapoints|bitcoinfacil>; legado preservado.")
+                log.error("Uso: python auth_cli.py clear youtube <canal>; legado preservado.")
                 sys.exit(1)
             try:
                 youtube_auth.clear_token(args[2])
@@ -133,7 +134,7 @@ def main():
 
     if cmd == "youtube":
         if len(args) != 2:
-            log.error("Uso: python auth_cli.py youtube <pandapoints|bitcoinfacil>")
+            log.error("Uso: python auth_cli.py youtube <canal>")
             sys.exit(1)
         _require(YOUTUBE_CLIENT_ID,     "YOUTUBE_CLIENT_ID")
         _require(YOUTUBE_CLIENT_SECRET, "YOUTUBE_CLIENT_SECRET")
