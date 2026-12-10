@@ -10,10 +10,11 @@ import json
 import logging
 import os
 import hmac
+import socket
 import threading
 import urllib.parse
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import config
 from watcher import FolderWatcher
@@ -112,7 +113,19 @@ def _html_response(handler, html: str):
     handler.wfile.write(body)
 
 
+class CondulerHTTPServer(ThreadingHTTPServer):
+    """Serve a browser's parallel requests without waiting for idle preconnects."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            # Windows SO_REUSEADDR can let two local processes claim one port.
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
 
     def log_message(self, fmt, *args):
         logger.debug(fmt, *args)
@@ -356,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
 # ------------------------------------------------------------------
 
 def main():
-    server = HTTPServer((config.HOST, config.PORT), Handler)
+    server = CondulerHTTPServer((config.HOST, config.PORT), Handler)
     scheduler.initialize_intake()
     watcher = FolderWatcher(on_new_video=on_new_video)
 
