@@ -186,6 +186,25 @@ class ApprovalGateTests(TestCase):
         self.assertEqual(self.request("POST", "/api/jobs/legacy/retry", payload)[0], 404)
         self.assertEqual(self.published, [])
 
+    def test_http_fingerprint_survives_browser_and_still_rejects_tampering(self):
+        video = self.watch / "bitcoinfacil_browser.mp4"
+        video.write_bytes(b"browser review")
+        cid = self.scheduler.register_candidate(str(video), "bitcoinfacil")
+        code, body = self.request("GET", "/api/candidates")
+        self.assertEqual(code, 200)
+        candidate = next(c for c in body["candidates"] if c["id"] == cid)
+        fp = candidate["fingerprint"]
+        self.assertTrue(all(type(value) is str for value in fp["identity"]))
+        self.assertTrue(any(int(value) > 2**53 for value in fp["identity"]))
+        route = "/api/candidates/" + cid + "/approve"
+        data = {"fingerprint": fp, "channel": "bitcoinfacil", "platforms": ["youtube"],
+                "youtube_privacy": "private", "confirmation": "Felipe approves this version and destination"}
+        altered = {**fp, "identity": [*fp["identity"][:-1], str(int(fp["identity"][-1]) + 1)]}
+        self.assertEqual(self.request("POST", route, {**data, "fingerprint": altered},
+                                      {"X-Approval-Key": config.APPROVAL_KEY})[0], 400)
+        self.assertEqual(self.request("POST", route, data, {"X-Approval-Key": config.APPROVAL_KEY})[0], 201)
+        self.assertEqual(self.scheduler.list_jobs(), [])
+
     def test_http_intake_and_watcher_sidecar_do_not_approve_move_or_schedule(self):
         video = self.watch / "pandapoints_render.mp4"
         video.write_bytes(b"rendered")

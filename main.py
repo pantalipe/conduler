@@ -104,6 +104,30 @@ def _json_response(handler, status, data):
     handler.wfile.write(body)
 
 
+def _candidate_for_client(candidate):
+    fingerprint = candidate["fingerprint"]
+    # JavaScript Numbers cannot represent filesystem timestamps/IDs exactly.
+    return {**candidate, "fingerprint": {**fingerprint,
+            "identity": [str(value) for value in fingerprint["identity"]]}}
+
+
+def _fingerprint_from_client(fingerprint):
+    if not isinstance(fingerprint, dict) or set(fingerprint) != {"sha256", "identity"}:
+        raise ValueError("Invalid reviewed file fingerprint")
+    values = fingerprint["identity"]
+    if not isinstance(values, list) or len(values) != 5:
+        raise ValueError("Invalid reviewed file identity")
+    identity = []
+    for value in values:
+        if type(value) is int:  # Legacy non-browser clients may send exact integers.
+            identity.append(value)
+        elif isinstance(value, str) and len(value) <= 32 and value == str(int(value)):
+            identity.append(int(value))
+        else:
+            raise ValueError("Invalid reviewed file identity")
+    return {**fingerprint, "identity": identity}
+
+
 def _requested_visibility(data):
     if data["channel"] == config.NOVELAS_CHANNEL and "youtube_privacy" not in data:
         raise ValueError("Choose YouTube visibility explicitly for Novelas da Toca")
@@ -192,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/candidates":
-            _json_response(self, 200, {"candidates": scheduler.list_candidates()})
+            _json_response(self, 200, {"candidates": [_candidate_for_client(c) for c in scheduler.list_candidates()]})
             return
 
         if path == "/api/jobs":
@@ -258,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = self._read_body()
                 if data.get("confirmation") != "Felipe approves this version and destination":
                     raise ValueError("Explicit Felipe confirmation required")
-                approval_id = scheduler.approve_candidate(path.split("/")[3], data["fingerprint"],
+                approval_id = scheduler.approve_candidate(path.split("/")[3], _fingerprint_from_client(data["fingerprint"]),
                     data["channel"], data["platforms"], _requested_visibility(data))
                 _json_response(self, 201, {"approval_id": approval_id})
             except (KeyError, ValueError, TypeError, OSError) as error:
