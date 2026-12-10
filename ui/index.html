@@ -192,8 +192,8 @@
           <input id="approval-key" type="password" autocomplete="off" placeholder="Required only to approve; never saved in the browser">
         </div>
         <div class="form-group"><label style="text-transform:none"><input id="approval-confirm" type="checkbox" style="width:auto"> I am Felipe and explicitly approve this exact version and selected destination.</label></div>
-        <button class="btn btn-primary" onclick="approveVersion()">Approve this version and destination</button>
-        <button id="schedule-approved" class="btn btn-primary" onclick="createJob()" disabled>Schedule approved version</button>
+        <button id="approve-version" type="button" class="btn btn-primary" onclick="approveVersion()">Approve this version and destination</button>
+        <button id="schedule-approved" type="button" style="opacity:.5" class="btn btn-primary" onclick="createJob()" disabled>Schedule approved version</button>
         <p id="approval-state" class="folder-path">No approval selected. Choose exactly one platform.</p>
       </div>
     </div>
@@ -334,6 +334,7 @@ function clearApproval() {
   approvedSelection = null;
   const submit = document.getElementById('schedule-approved');
   submit.disabled = true;
+  submit.style.opacity = '.5';
   const channel = document.getElementById('sched-channel').value;
   const visibility = document.getElementById('sched-youtube-privacy').value;
   submit.textContent = channel !== 'novelasdatoca' ? 'Schedule approved version'
@@ -381,14 +382,21 @@ function selection() {
   const privacy = platforms.includes('youtube') ? document.getElementById('sched-youtube-privacy').value : 'public';
   return {candidate, platforms, privacy, channel: document.getElementById('sched-channel').value};
 }
+function approvalError(message) {
+  document.getElementById('approval-state').textContent = message;
+  toast(message, 'var(--red)');
+}
 async function approveVersion() {
   const s = selection();
   const key = document.getElementById('approval-key').value;
-  if (!s.candidate || s.candidate.status === 'legacy_blocked') return toast('Select a new review version.', 'var(--red)');
-  if (s.platforms.length !== 1) return toast('Select exactly one destination platform.', 'var(--red)');
-  if (s.channel !== s.candidate.channel) return toast('Destination channel must match this video.', 'var(--red)');
-  if (s.channel === 'novelasdatoca' && s.platforms[0] !== 'youtube') return toast('Novelas da Toca uses YouTube only.', 'var(--red)');
-  if (!key || !document.getElementById('approval-confirm').checked) return toast('Felipe must enter the key and explicitly confirm.', 'var(--red)');
+  if (!s.candidate || s.candidate.status === 'legacy_blocked') return approvalError('Select a new review version.');
+  if (s.platforms.length !== 1) return approvalError('Select exactly one destination platform.');
+  if (s.channel !== s.candidate.channel) return approvalError('Destination channel must match this video.');
+  if (s.channel === 'novelasdatoca' && s.platforms[0] !== 'youtube') return approvalError('Novelas da Toca uses YouTube only.');
+  if (!key || !document.getElementById('approval-confirm').checked) return approvalError('Enter your local approval key and check the confirmation box.');
+  const button = document.getElementById('approve-version');
+  button.disabled = true;
+  document.getElementById('approval-state').textContent = 'Checking approval…';
   try {
     const r = await fetch(API + '/api/candidates/' + s.candidate.id + '/approve', {
       method:'POST', headers:{'Content-Type':'application/json', 'X-Approval-Key':key},
@@ -396,12 +404,20 @@ async function approveVersion() {
         youtube_privacy:s.privacy, confirmation:'Felipe approves this version and destination'})
     });
     const d = await r.json();
-    document.getElementById('approval-key').value = '';
-    if (!r.ok) return toast(d.error, 'var(--red)');
+    if (!r.ok) return approvalError(d.error || 'Approval was rejected.');
+    if (!d.approval_id) return approvalError('No approval was saved by the server.');
+    const current = selection();
+    if (current.candidate?.id !== s.candidate.id || current.channel !== s.channel || current.privacy !== s.privacy || current.platforms.join(',') !== s.platforms.join(',')) return approvalError('The selection changed. Approve the current version and destination.');
     approvedSelection = {id:d.approval_id, candidate:s.candidate.id, channel:s.channel, platforms:s.platforms.join(','), privacy:s.privacy};
     document.getElementById('schedule-approved').disabled = false;
+    document.getElementById('schedule-approved').style.opacity = '1';
     document.getElementById('approval-state').textContent = 'Felipe approved SHA-256 ' + s.candidate.fingerprint.sha256.slice(0,12) + ' → ' + s.channel + '/' + s.platforms[0] + ' (' + s.privacy + '). ' + (s.channel === 'novelasdatoca' ? 'The next button sends this video immediately.' : 'Schedule the next configured slot, or explicitly override the time.');
-  } catch(e) { toast('Approval unavailable.', 'var(--red)'); }
+  } catch(e) {
+    approvalError('Approval could not be confirmed. Reload the local panel and try again.');
+  } finally {
+    button.disabled = false;
+    document.getElementById('approval-key').value = '';
+  }
 }
 
 const _selectedPlats = new Set();
@@ -426,7 +442,7 @@ async function createJob() {
   if (privacy === 'private' && platforms.length !== 1) return toast('Private uploads require YouTube only.', 'var(--red)');
   if (!approvedSelection || !s.candidate || approvedSelection.candidate !== s.candidate.id || approvedSelection.channel !== s.channel || approvedSelection.platforms !== platforms.join(',') || approvedSelection.privacy !== privacy) {
     clearApproval();
-    return toast('Approve this exact version and destination first.', 'var(--red)');
+    return approvalError('Approve this exact version and destination first.');
   }
   const videoPath = s.candidate.video_path;
   const title = s.candidate.title;
